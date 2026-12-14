@@ -307,6 +307,7 @@ pub fn will_session_close_close_session(session_id: SessionID) -> SyncReturn<boo
 
 pub fn session_close(session_id: SessionID) {
     if let Some(session) = sessions::remove_session_by_session_id(&session_id) {
+        sessions::close_other_connections_on_remote_desktop_window_close(&session);
         crate::keyboard::shortcuts::clear_session_state(&session_id);
         // `release_remote_keys` is not required for mobile platforms in common cases.
         // But we still call it to make the code more stable.
@@ -2614,17 +2615,6 @@ pub fn send_url_scheme(_url: String) {
 
 pub fn is_support_multi_ui_session(version: String) -> SyncReturn<bool> {
     SyncReturn(crate::common::is_support_multi_ui_session(&version))
-}
-
-pub fn is_selinux_enforcing() -> SyncReturn<bool> {
-    #[cfg(target_os = "linux")]
-    {
-        SyncReturn(crate::platform::linux::is_selinux_enforcing())
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        SyncReturn(false)
-    }
 }
 
 pub fn main_default_privacy_mode_impl() -> SyncReturn<String> {

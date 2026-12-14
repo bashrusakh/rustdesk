@@ -532,7 +532,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Open in new window", "在新視窗中開啟"),
         ("Show displays as individual windows", "在各別的視窗開啟螢幕畫面"),
         ("Use all my displays for the remote session", "使用所有的螢幕用於遠端連線"),
-        ("selinux_tip", "SELinux 處於啟用狀態，RustDesk 可能無法作為被控端正常運作。"),
         ("Change view", "更改檢視方式"),
         ("Big tiles", "大磁磚"),
         ("Small tiles", "小磁磚"),
@@ -831,5 +830,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("drm-capture-tip", "透過 RustDesk 服務直接從顯示卡擷取螢幕，不會再跳出 Wayland 的螢幕分享確認，登入畫面也能使用。並非所有裝置都支援；如果連線時仍要求確認螢幕分享，請關閉此選項或改用 X11。變更此選項會中斷目前的工作階段。"),
         ("wayland-drm-tip", "如需在 Wayland 上無人值守存取，請嘗試 DRM 擷取螢幕；若無法運作，請使用 X11。"),
         ("login-wayland-drm-tip", "如需存取 Wayland 登入畫面，請嘗試 DRM 擷取螢幕，或將其切換到 X11。"),
+        ("Keyboard mode", "鍵盤模式"),
+        ("Enable Unicode input", "啟用 Unicode 輸入"),
+        ("unicode-input-tip", "擷取 KeePassXC 自動輸入等工具傳送的 Unicode 文字。需要使用輸入來源 1。"),
+        ("Remote terminal access requires an active desktop session", "若要存取遠端終端機，必須有作用中的桌面工作階段"),
     ].iter().cloned().collect();
 }

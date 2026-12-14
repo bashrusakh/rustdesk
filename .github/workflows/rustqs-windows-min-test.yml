@@ -58,6 +58,8 @@ env:
 jobs:
   bridge:
     uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
 
   topmost:
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml

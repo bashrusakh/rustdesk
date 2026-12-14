@@ -1,4 +1,5 @@
 name: rustqs windows min test
+# deskforge-workflow-identity-guard: v1
 # Workflow сборки rustqs.exe (Flutter Windows) в форке rustdesk.
 # Historical source note: the steps were adapted from build-for-windows-flutter@1.4.7.
 # The current fork source/ref is 1.4.9; active dispatch uses authenticated DFP1 only.
@@ -32,6 +33,8 @@ env:
 jobs:
   bridge:
     uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
     secrets: inherit
 
   topmost:

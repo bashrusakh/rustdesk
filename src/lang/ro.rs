@@ -532,7 +532,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Open in new window", "Deschide în fereastră nouă"),
         ("Show displays as individual windows", "Afișează monitoarele ca ferestre individuale"),
         ("Use all my displays for the remote session", "Folosește toate monitoarele mele pentru sesiunea la distanță"),
-        ("selinux_tip", "SELinux este activat pe acest sistem. Este posibil ca unele funcții să nu funcționeze corect. Te rugăm să consulți documentația pentru instrucțiuni de configurare."),
         ("Change view", "Schimbă vizualizarea"),
         ("Big tiles", "Dale mari"),
         ("Small tiles", "Dale mici"),
@@ -831,5 +830,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("drm-capture-tip", "Capturează ecranul direct de pe placa grafică prin serviciul RustDesk, fără solicitarea Wayland de partajare a ecranului, inclusiv pe ecranul de conectare. Este posibil să nu funcționeze pe toate dispozitivele; dacă conexiunile cer în continuare partajarea ecranului, dezactivează această opțiune sau folosește X11. Modificarea ei deconectează sesiunile curente."),
         ("wayland-drm-tip", "Pentru acces nesupravegheat pe Wayland, încearcă captura de ecran DRM sau folosește X11 dacă nu funcționează."),
         ("login-wayland-drm-tip", "Pentru a accesa ecranul de conectare Wayland, încearcă captura DRM sau comută-l pe X11."),
+        ("Keyboard mode", "Mod tastatură"),
+        ("Enable Unicode input", "Activează introducerea Unicode"),
+        ("unicode-input-tip", "Capturează textul Unicode trimis de instrumente precum KeePassXC Auto-Type. Necesită sursa de intrare 1."),
+        ("Remote terminal access requires an active desktop session", "Accesul de la distanță la terminal necesită o sesiune desktop activă"),
     ].iter().cloned().collect();
 }

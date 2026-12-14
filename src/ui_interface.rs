@@ -255,6 +255,10 @@ pub fn get_builtin_option(key: &str) -> String {
 
 #[inline]
 pub fn set_local_option(key: String, value: String) {
+    #[cfg(windows)]
+    if key == keys::OPTION_ALLOW_UNICODE_INPUT {
+        crate::keyboard::client::set_unicode_input_enabled(value == "Y");
+    }
     LocalConfig::set_option(key.clone(), value);
 }
 
@@ -766,7 +770,7 @@ pub fn is_can_input_monitoring(_prompt: bool) -> bool {
 pub fn get_error() -> String {
     #[cfg(target_os = "linux")]
     {
-        let dtype = crate::platform::linux::get_display_server();
+        let dtype = crate::platform::linux::get_display_server_cached();
         if crate::platform::linux::DISPLAY_SERVER_WAYLAND == dtype {
             return crate::server::wayland::common_get_error();
         }

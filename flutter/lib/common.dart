@@ -1906,8 +1906,8 @@ Future _saveSessionWindowPosition(WindowType windowType, int windowId,
           id: peerId, k: windowFramePrefix + windowType.name);
       var lpos = LastWindowPosition.loadFromString(peerPos);
       return LastWindowPosition(
-              lpos?.width ?? pos.offsetWidth,
-              lpos?.height ?? pos.offsetHeight,
+              lpos?.width ?? pos.width,
+              lpos?.height ?? pos.height,
               lpos?.offsetWidth ?? pos.offsetWidth,
               lpos?.offsetHeight ?? pos.offsetHeight,
               isMaximized,
@@ -1972,8 +1972,9 @@ Future<Offset?> _adjustRestoreMainWindowOffset(
   double? left,
   double? top,
   double? width,
-  double? height,
-) async {
+  double? height, {
+  bool yFromPrimaryTop = false,
+}) async {
   if (left == null || top == null || width == null || height == null) {
     return null;
   }
@@ -1981,7 +1982,11 @@ Future<Offset?> _adjustRestoreMainWindowOffset(
   if (isDesktop || isWebDesktop) {
     final screens = await window_size.getScreenList();
     if (screens.isNotEmpty) {
-      final windowRect = Rect.fromLTWH(left, top, width, height);
+      var windowRect = Rect.fromLTWH(left, top, width, height);
+      if (yFromPrimaryTop) {
+        // window_size measures y from the top of the highest display.
+        windowRect = windowRect.translate(0, screens.first.frame.top);
+      }
       bool isVisible = false;
       for (final screen in screens) {
         final intersection = windowRect.intersect(screen.visibleFrame);
@@ -2098,6 +2103,9 @@ Future<bool> restoreWindowPosition(WindowType type,
     lpos.offsetHeight,
     size.width,
     size.height,
+    // On macOS window_manager measures y from the top of the primary display
+    // (NSScreen.screens[0]); sub windows use desktop_multi_window instead.
+    yFromPrimaryTop: isMacOS && type == WindowType.Main,
   );
   debugPrint(
       "restore lpos: ${size.width}/${size.height}, offset:${offsetLeftTop?.dx}/${offsetLeftTop?.dy}, isMaximized: ${lpos.isMaximized}, isFullscreen: ${lpos.isFullscreen}");
@@ -4007,6 +4015,15 @@ setResizable(bool resizable) {
 }
 
 isOptionFixed(String key) => bind.mainIsOptionFixed(key: key);
+
+bool isViewCameraMenuHidden() =>
+    bind.mainGetBuildinOption(key: kOptionHideViewCameraMenu) == 'Y';
+
+bool isTerminalMenuHidden() =>
+    bind.mainGetBuildinOption(key: kOptionHideTerminalMenu) == 'Y';
+
+bool isTcpTunnelingMenuHidden() =>
+    bind.mainGetBuildinOption(key: kOptionHideTcpTunnelingMenu) == 'Y';
 
 bool isChangePermanentPasswordDisabled() =>
     bind.mainGetBuildinOption(key: kOptionDisableChangePermanentPassword) ==

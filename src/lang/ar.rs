@@ -532,7 +532,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Open in new window", "فتح في نافذة جديدة"),
         ("Show displays as individual windows", "عرض الشاشات كنافذات منفصلة"),
         ("Use all my displays for the remote session", "استخدام جميع شاشاتي للجلسة عن بُعد"),
-        ("selinux_tip", "يجب تكوين SELinux بشكل صحيح لضمان التشغيل السلس."),
         ("Change view", "تغيير العرض"),
         ("Big tiles", "بلاط كبير"),
         ("Small tiles", "بلاط صغير"),
@@ -831,5 +830,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("drm-capture-tip", "يلتقط الشاشة مباشرة من بطاقة الرسومات عبر خدمة RustDesk، دون طلب مشاركة الشاشة في Wayland، بما في ذلك شاشة تسجيل الدخول. قد لا يعمل على كل الأجهزة؛ إذا استمرت الاتصالات في طلب مشاركة الشاشة، فأوقف هذا الخيار أو استخدم X11. تغيير هذا الخيار يقطع الجلسات الحالية."),
         ("wayland-drm-tip", "للوصول غير المراقب على Wayland، جرّب التقاط الشاشة عبر DRM، أو استخدم X11 إذا لم يعمل."),
         ("login-wayland-drm-tip", "للوصول إلى شاشة تسجيل الدخول في Wayland، جرّب التقاط الشاشة عبر DRM أو حوّلها إلى X11."),
+        ("Keyboard mode", "وضع لوحة المفاتيح"),
+        ("Enable Unicode input", "تفعيل إدخال Unicode"),
+        ("unicode-input-tip", "التقاط نص Unicode الذي ترسله أدوات مثل KeePassXC Auto-Type. يتطلب استخدام مصدر الإدخال 1."),
+        ("Remote terminal access requires an active desktop session", "يتطلب الوصول إلى الطرفية عن بُعد جلسة سطح مكتب نشطة"),
     ].iter().cloned().collect();
 }

@@ -1,4 +1,5 @@
 name: rustqs linux min test
+# deskforge-workflow-identity-guard: v1
 # ============================================================================
 # DRAFT (B-012) — НЕ ВАЛИДИРОВАН РЕАЛЬНЫМ ПРОГОНОМ GITHUB ACTIONS.
 # Перенос generator-linux.yml в контракт форка (enc_payload + L1/L2/L3), по образцу
@@ -59,6 +60,8 @@ env:
 jobs:
   bridge:
     uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
 
   build:
     needs: [bridge]

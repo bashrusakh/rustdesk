@@ -1,4 +1,5 @@
 name: rustqs android min test
+# deskforge-workflow-identity-guard: v1
 # ============================================================================
 # DRAFT (B-012) — НЕ ВАЛИДИРОВАН РЕАЛЬНЫМ ПРОГОНОМ GITHUB ACTIONS.
 # Перенос generator-android.yml в контракт форка (enc_payload + L1/L2/L3), по
@@ -63,6 +64,8 @@ env:
 jobs:
   bridge:
     uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
 
   build:
     needs: [bridge]
@@ -227,6 +230,14 @@ jobs:
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
+      - name: Patch flutter
+        if: env.FLUTTER_VERSION == '3.24.5'
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
       - name: Setup Android NDK
         id: setup-ndk
         uses: nttld/setup-ndk@aacaf74664d0f8e1b070a865acb47ee25007386d # v1.6.0
@@ -311,7 +322,7 @@ jobs:
           cp "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \
              ./flutter/android/app/src/main/jniLibs/arm64-v8a/ 2>/dev/null || true
           pushd flutter
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build apk --release --target-platform android-arm64 --split-per-abi
           popd
           mkdir -p ./output

@@ -532,7 +532,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Open in new window", "Odpri v novem oknu"),
         ("Show displays as individual windows", "Prikaži zaslone kot ločena okna"),
         ("Use all my displays for the remote session", "Uporabi vse zaslone za oddaljeno sejo"),
-        ("selinux_tip", "Na vaši napravi je omogčen SELinux, kar lahko povzroča težave pri oddaljenem nadzoru"),
         ("Change view", "Spremeni pogled"),
         ("Big tiles", "Velike ploščice"),
         ("Small tiles", "Majhne ploščice"),
@@ -831,5 +830,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("drm-capture-tip", "Zajema zaslon neposredno z grafične kartice prek storitve RustDesk, brez Waylandove zahteve za deljenje zaslona, tudi na zaslonu za prijavo. Morda ne bo delovalo na vseh napravah; če povezave še vedno zahtevajo deljenje zaslona, to izklopite ali uporabite X11. Sprememba prekine trenutne seje."),
         ("wayland-drm-tip", "Za nespremljan dostop v Waylandu poskusite zajem zaslona prek DRM ali uporabite X11, če ne deluje."),
         ("login-wayland-drm-tip", "Za dostop do Waylandovega zaslona za prijavo poskusite zajem prek DRM ali ga preklopite na X11."),
+        ("Keyboard mode", "Način tipkovnice"),
+        ("Enable Unicode input", "Omogoči vnos Unicode"),
+        ("unicode-input-tip", "Zajemi besedilo Unicode, ki ga pošiljajo orodja, kot je KeePassXC Auto-Type. Zahteva vir vnosa 1."),
+        ("Remote terminal access requires an active desktop session", "Za oddaljeni dostop do terminala je potrebna aktivna seja namizja"),
     ].iter().cloned().collect();
 }

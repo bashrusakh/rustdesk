@@ -532,7 +532,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Open in new window", "Öppna i nytt fönster"),
         ("Show displays as individual windows", "Visa skärmar som enskilda fönster"),
         ("Use all my displays for the remote session", "Använd alla mina skärmar för fjärrsessionen"),
-        ("selinux_tip", "SELinux är aktiverat på din enhet, vilket kan hindra RustDesk från att fungera korrekt som kontrollerad sida."),
         ("Change view", "Byt vy"),
         ("Big tiles", "Stora rutor"),
         ("Small tiles", "Små rutor"),
@@ -831,5 +830,9 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("drm-capture-tip", "Fångar skärmen direkt från grafikkortet via RustDesk-tjänsten, utan Waylands fråga om skärmdelning, även på inloggningsskärmen. Fungerar kanske inte på alla enheter; om anslutningar fortfarande ber om skärmdelning, stäng av detta eller använd X11. Att ändra detta kopplar från aktuella sessioner."),
         ("wayland-drm-tip", "Prova DRM-skärminspelning för obevakad åtkomst på Wayland, eller använd X11 om det inte fungerar."),
         ("login-wayland-drm-tip", "Prova DRM-skärminspelning för att nå Waylands inloggningsskärm, eller byt den till X11."),
+        ("Keyboard mode", "Tangentbordsläge"),
+        ("Enable Unicode input", "Aktivera Unicode-inmatning"),
+        ("unicode-input-tip", "Fånga Unicode-text som skickas av verktyg som KeePassXC Auto-Type. Kräver inmatningskälla 1."),
+        ("Remote terminal access requires an active desktop session", "Fjärråtkomst till terminalen kräver en aktiv skrivbordssession"),
     ].iter().cloned().collect();
 }

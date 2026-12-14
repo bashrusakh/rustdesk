@@ -1,5 +1,5 @@
 use super::*;
-use hbb_common::{allow_err, anyhow};
+use hbb_common::anyhow;
 use base::platform::linux::DISTRO;
 use scrap::{
     is_cursor_embedded, set_map_err,
@@ -422,6 +422,21 @@ pub(super) fn is_inited() -> Option<Message> {
         } else {
             None
         }
+    }
+}
+
+// With a restore token saved the portal normally answers without showing its picker, and
+// `is_inited`'s message would send the peer to select a screen nobody is asked to select. The
+// login holds the message back this long and drops it if the capture is up by then. A portal that
+// turned the token down is still showing its picker, and the message goes out.
+const SELECT_SCREEN_MSG_DELAY_MS: u64 = 3_000;
+
+pub(super) fn is_inited_msg_delay_ms() -> u64 {
+    // Only the server process hands the token to the portal, see scrap's `is_server_running`.
+    if crate::is_server() && scrap::wayland::pipewire::has_restore_token() {
+        SELECT_SCREEN_MSG_DELAY_MS
+    } else {
+        0
     }
 }
 
