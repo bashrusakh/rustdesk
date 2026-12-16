@@ -1,0 +1,106 @@
+name: TEMP DeskForge #281 real Android APK
+on:
+  pull_request:
+    branches: [rustqs/workflow-v1.3.9]
+    paths:
+      - '.github/workflows/deskforge-281-android-*.yml'
+permissions:
+  contents: read
+jobs:
+  payload:
+    if: github.event.pull_request.head.ref == 'review/deskforge-281-android-apk-smoke' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    outputs:
+      enc_payload: ${{ steps.payload.outputs.enc_payload }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: bashrusakh/DeskForge
+          ref: 8e1b293759262e36ce6b9c5fa9cc5ebf6a8c5354
+          path: deskforge
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: deskforge/api/go.mod
+          cache: false
+      - name: Produce authenticated DFP1 using DeskForge Go implementation
+        id: payload
+        working-directory: deskforge/api
+        env:
+          GOWORK: off
+          GOTOOLCHAIN: local
+        run: |
+          set -eu
+          cat > android_smoke_payload.go <<'GO'
+          package main
+          import (
+            "fmt"
+            "os"
+            "rustdesk-server/api/service"
+          )
+          func main() {
+            const version = "1.5.5"
+            const app = "DeskForgeSmoke"
+            const input = `{"android_app_id":"com.example.deskforgesmoke","server_ip":"smoke.example.invalid","key":"5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=","enable_audio":false}`
+            if err := service.ValidateCustomBuildInput("android", input, app, version); err != nil { panic(err) }
+            normalized, err := service.NormalizeCustomBuildJSON(input, service.BuildRecordContext{Platform:"android", AppName:app, Version:version})
+            if err != nil { panic(err) }
+            p, err := service.NormalizeWorkflowDispatchParams("android", normalized.DispatchParams)
+            if err != nil { panic(err) }
+            p["version"] = version
+            p["source_sha"] = "b1af662d0b43fd238b9379dc3934642d0b970bea"
+            p["workflow_sha"] = os.Getenv("GITHUB_SHA")
+            p["workflow_repo"] = os.Getenv("GITHUB_REPOSITORY")
+            p["release_repo"] = os.Getenv("GITHUB_REPOSITORY")
+            p["assets_release_id"] = 481840185
+            p["assets_release_tag"] = "offline-assets-1.5.5"
+            p["release_assets"] = []service.ReleaseAsset{
+              {ID:880273762,Name:"printer_driver_adapter.zip",Digest:"sha256:e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781"},
+              {ID:880273750,Name:"rustdesk_printer_driver_v4-1.4.zip",Digest:"sha256:c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5"},
+              {ID:880273766,Name:"usbmmidd_v2.zip",Digest:"sha256:629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51"},
+              {ID:880273765,Name:"windows-x64-release.zip",Digest:"sha256:ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e"},
+            }
+            enc, err := (&service.GithubBuildConfigService{}).EncryptPayload("deskforge-281-public-smoke-fixture-not-a-production-secret", p)
+            if err != nil { panic(err) }
+            out, err := os.OpenFile(os.Getenv("GITHUB_OUTPUT"), os.O_WRONLY|os.O_APPEND, 0600)
+            if err != nil { panic(err) }
+            defer out.Close()
+            if _, err := fmt.Fprintf(out, "enc_payload=%s\n", enc); err != nil { panic(err) }
+          }
+          GO
+          go run android_smoke_payload.go
+  android:
+    needs: payload
+    uses: ./.github/workflows/deskforge-281-android-producer.yml
+    with:
+      enc_payload: ${{ needs.payload.outputs.enc_payload }}
+      workflow_sha: ${{ github.sha }}
+    secrets:
+      WORKFLOW_PAYLOAD_KEY: deskforge-281-public-smoke-fixture-not-a-production-secret
+  verify:
+    needs: android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: rustdesk-min-test-android
+          path: output
+      - name: Verify produced APK and manifest
+        run: |
+          set -eu
+          apk=output/DeskForgeSmoke.apk
+          test -s "$apk"
+          test -s output/manifest.txt
+          unzip -t "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" | tee "$RUNNER_TEMP/apk-badging.txt"
+          grep -F "package: name='com.example.deskforgesmoke'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -F "application-label:'DeskForgeSmoke'" "$RUNNER_TEMP/apk-badging.txt"
+          python3 - <<'PY'
+          import base64, json, zipfile
+          with zipfile.ZipFile('output/DeskForgeSmoke.apk') as apk:
+              assert 'lib/arm64-v8a/librustdesk.so' in apk.namelist()
+              cfg = json.loads(base64.b64decode(apk.read('assets/flutter_assets/assets/custom_.txt'), validate=True))
+              assert isinstance(cfg, dict)
+          PY
