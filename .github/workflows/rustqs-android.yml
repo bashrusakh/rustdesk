@@ -127,6 +127,8 @@ jobs:
         env:
           ENC: ${{ inputs.enc_payload }}
           PAYLOAD_KEY: ${{ secrets.WORKFLOW_PAYLOAD_KEY }}
+          OUTER_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          EXECUTION_WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           RQS_PAYLOAD_MODE=encrypted
@@ -183,7 +185,24 @@ jobs:
               fi
               rm -rf "$payload_dir"
             }
+            validate_authenticated_workflow_identity() {
+              local decrypted="$1" inner_workflow_sha
+              if ! printf '%s' "$decrypted" | jq -e 'type == "object" and (.workflow_sha | type == "string")' >/dev/null; then
+                echo "::error::authenticated workflow_sha must be a string"
+                exit 1
+              fi
+              inner_workflow_sha=$(printf '%s' "$decrypted" | jq -r '.workflow_sha')
+              if [[ ! "$inner_workflow_sha" =~ ^[0-9a-fA-F]{40,64}$ ]]; then
+                echo "::error::authenticated workflow_sha must be a 40-64 character hexadecimal SHA"
+                exit 1
+              fi
+              if [ "$inner_workflow_sha" != "$OUTER_WORKFLOW_SHA" ] || [ "$inner_workflow_sha" != "$EXECUTION_WORKFLOW_SHA" ]; then
+                echo "::error::authenticated workflow_sha does not match outer workflow_sha and github.sha"
+                exit 1
+              fi
+            }
             decrypted=$(decrypt_payload)
+            validate_authenticated_workflow_identity "$decrypted"
             RQS_SERVER=$(printf '%s' "$decrypted" | jq -r '.server // ""')
             RQS_KEY=$(printf '%s' "$decrypted" | jq -r '.key // ""')
              RQS_APP=$(printf '%s' "$decrypted" | jq -r '.app_name // ""')

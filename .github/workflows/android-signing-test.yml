@@ -117,3 +117,68 @@ jobs:
             "$tools/aapt" dump badging "$root/app.apk" > "$root/badging.txt"
             grep -Fx "application-label:'$label'" "$root/badging.txt"
           done
+
+      - name: Verify authenticated Android workflow identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import hmac
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+          import textwrap
+
+          # Execute the producer's actual shell step with synthetic DFP1 payloads.
+          source = Path(".github/workflows/rustqs-android.yml").read_text()
+          step = source.split("      - name: 'Resolve authenticated build config'\n", 1)[1]
+          lines = step.split("        run: |\n", 1)[1].splitlines()
+          end = next(i for i, line in enumerate(lines) if line.strip() and not line.startswith("          "))
+          script = textwrap.dedent("\n".join(lines[:end]))
+          sha = "a" * 40
+          other = "b" * 40
+          secret = "public-test-fixture"
+          salt = bytes(range(16))
+          derived = hashlib.pbkdf2_hmac("sha256", secret.encode(), salt, 100000, 80)
+          base = {"app_name": "DeskForgeSmoke", "android_app_id": "com.example.smoke",
+                  "version": "1.5.5", "source_sha": other, "workflow_repo": "example/fixture"}
+
+          def payload(fields):
+              ciphertext = subprocess.check_output(
+                  ["openssl", "enc", "-aes-256-cbc", "-K", derived[:32].hex(),
+                   "-iv", derived[32:48].hex()], input=json.dumps(fields).encode())
+              raw = b"DFP1" + salt + ciphertext
+              return base64.b64encode(raw + hmac.new(derived[48:], raw, hashlib.sha256).digest()).decode()
+
+          cases = [
+              ("valid", {"workflow_sha": sha}, sha, sha, None),
+              ("missing inner", {}, sha, sha, "authenticated workflow_sha must be a string"),
+              ("invalid inner", {"workflow_sha": "invalid"}, sha, sha, "hexadecimal SHA"),
+              ("wrong inner", {"workflow_sha": other}, sha, sha, "does not match"),
+              ("wrong outer", {"workflow_sha": sha}, other, sha, "does not match"),
+              ("wrong execution", {"workflow_sha": sha}, sha, other, "does not match"),
+              ("missing outer", {"workflow_sha": sha}, "", sha, "does not match"),
+          ]
+          with tempfile.TemporaryDirectory() as tmp:
+              for name, fields, outer, execution, error in cases:
+                  output = Path(tmp) / "env"
+                  output.write_text("")
+                  env = dict(os.environ, ENC=payload(base | fields), PAYLOAD_KEY=secret,
+                             OUTER_WORKFLOW_SHA=outer, EXECUTION_WORKFLOW_SHA=execution,
+                             GITHUB_REPOSITORY="example/fixture", GITHUB_ENV=str(output),
+                             RUNNER_TEMP=tmp)
+                  result = subprocess.run(["bash", "-c", script], env=env, text=True,
+                                          capture_output=True)
+                  if error is None:
+                      assert result.returncode == 0, (name, result.stdout, result.stderr)
+                      assert "RQS_APP_NAME=DeskForgeSmoke\n" in output.read_text(), name
+                  else:
+                      assert result.returncode != 0, name
+                      assert error in result.stdout + result.stderr, (name, result.stdout, result.stderr)
+                      assert not output.read_text(), name
+                  print(f"{name}: PASS")
+          PY
