@@ -49,6 +49,11 @@ def restore(archive, destination, expected, repo, workflow, signer_sha, source_r
         raise ValueError("invalid approved producer SHA")
     if not source_ref.startswith("refs/tags/"):
         raise ValueError("producer must be pinned to an approved tag")
+    _restore_exact_ref(archive, destination, expected, repo, workflow, signer_sha, source_ref)
+
+
+def _restore_exact_ref(archive, destination, expected, repo, workflow, signer_sha, source_ref):
+    """Internal exact-identity primitive; production callers must use restore()."""
     if destination.exists() or destination.is_symlink():
         raise ValueError("cache destination must not exist")
     # Verify and extract the same private snapshot, not a mutable download path.
