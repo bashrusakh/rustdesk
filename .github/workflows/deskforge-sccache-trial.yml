@@ -128,6 +128,7 @@ jobs:
           echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
           echo "CARGO_HOME=$RUNNER_TEMP/deskforge-cargo" >> "$GITHUB_ENV"
           echo "SCCACHE_DIR=$RUNNER_TEMP/deskforge-sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_SERVER_UDS=$RUNNER_TEMP/deskforge-sccache.sock" >> "$GITHUB_ENV"
       - name: Download pinned upstream sccache binary
         if: inputs.phase != 'cold'
         shell: bash
