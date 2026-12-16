@@ -30,8 +30,14 @@ expected=$(keytool -exportcert -keystore "$keystore" \
   --ks-pass env:ANDROID_SIGNING_STORE_PASSWORD --key-pass env:ANDROID_SIGNING_KEY_PASSWORD \
   --out "$signing_dir/release.apk" "$input"
 "$apksigner" verify --print-certs "$signing_dir/release.apk" > "$signing_dir/certificate.txt"
-actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$signing_dir/certificate.txt")
-[[ "$actual" == "$expected" ]] || { echo "::error::APK signing certificate mismatch"; exit 1; }
+actual=$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' "$signing_dir/certificate.txt" | sort -u)
+# Build-tools output differs across versions and may repeat the signer by scheme.
+# Require one unique expected digest across every reported certificate.
+[[ "$actual" == "$expected" ]] || {
+  echo "::error::APK signing certificate mismatch (expected $expected)"
+  cat "$signing_dir/certificate.txt"
+  exit 1
+}
 unset ANDROID_SIGNING_STORE_PASSWORD ANDROID_SIGNING_KEY_ALIAS ANDROID_SIGNING_KEY_PASSWORD
 mv -- "$signing_dir/release.apk" "$output"
 echo "Verified release APK signer SHA-256: $actual"

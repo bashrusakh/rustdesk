@@ -37,6 +37,7 @@ jobs:
             <application android:label="Signing test"/>
           </manifest>
           XML
+          echo "Build tools: $tools"
           "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -o unsigned.apk
           "$tools/zipalign" -f 4 unsigned.apk aligned.apk
           for alias in debug release; do
@@ -52,7 +53,7 @@ jobs:
           bash "$helper" intermediate.apk release.apk
           bash "$helper" intermediate.apk update.apk
           signer() {
-            "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}'
+            "$tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u
           }
           expected=$(keytool -exportcert -keystore release.p12 -alias release -storepass test-only-password | sha256sum | cut -d' ' -f1)
           test "$(signer release.apk)" = "$expected"
@@ -64,3 +65,5 @@ jobs:
           test ! -e bad-password.apk
           if ANDROID_SIGNING_KEY_ALIAS=unknown bash "$helper" intermediate.apk bad-alias.apk; then exit 1; fi
           test ! -e bad-alias.apk
+          if ANDROID_SIGNING_KEY_PASSWORD=incorrect bash "$helper" intermediate.apk bad-key-password.apk; then exit 1; fi
+          test ! -e bad-key-password.apk
