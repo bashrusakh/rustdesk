@@ -83,17 +83,27 @@ def check(args):
     abis = set(re.findall(r"^Abi: ([0-9a-f]{64})$", status, re.MULTILINE))
     require(len(abis) == count, f"installed ABI count {len(abis)}, expected {count}")
     cached = {p.stem for p in args.destination.rglob("*.zip")}
+    # vcpkg prints "Installing N/M ..." but "Building <port>:<triplet>@<version>...".
+    # Count only actual package-build records, not CMake/FFmpeg progress messages.
+    built = re.findall(
+        r"^Building ([a-z0-9][a-z0-9-]*(?:\[[^\]\r\n]+\])?:[a-z0-9-]+@[^\r\n]+)\.\.\.$",
+        log, re.MULTILINE,
+    )
+    require(len(set(built)) == len(built), "duplicate package build records")
+    require(restored + len(built) == count,
+            f"package accounting mismatch: restored={restored}, built={len(built)}, expected={count}")
     if args.phase == "warm":
         require(restored == count and abis == cached, f"warm restore mismatch: {restored}/{count}")
-        require(not re.search(r"Building \d+/\d+", log), "warm build unexpectedly compiled packages")
+        require(not built, "warm build unexpectedly compiled packages")
     elif args.phase == "fallback":
         require(restored == 0 and not args.destination.exists(), "fallback consumed a cache")
-        require(bool(re.search(r"Building \d+/\d+", log)), "no actual cold build evidence")
+        require(len(built) == count, "not all packages were built from source")
     else:
-        require(abis - cached, "changed overlay did not change any ABI")
-        require(restored < count and bool(re.search(r"Building \d+/\d+", log)),
-                "changed ABI did not trigger an actual build")
-    print(f"PASS: {args.platform}/{args.phase}: restored={restored}/{count}, installed={len(abis)}")
+        require(len(abis & cached) == restored, "restored package count disagrees with ABI matches")
+        require(len(abis - cached) == len(built) > 0, "changed ABI did not trigger an actual build")
+        require(any(port.startswith(("ffmpeg[", "ffmpeg:")) for port in built),
+                "edited ffmpeg overlay was not rebuilt")
+    print(f"PASS: {args.platform}/{args.phase}: restored={restored}/{count}, built={len(built)}, installed={len(abis)}")
 
 
 if __name__ == "__main__":
