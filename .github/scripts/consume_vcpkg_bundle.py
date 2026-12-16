@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import tempfile
 import zipfile
@@ -19,10 +18,9 @@ PLATFORMS = ("windows", "linux", "android")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TAG = re.compile(r"refs/tags/vcpkg-deps-[A-Za-z0-9][A-Za-z0-9._-]*")
-TRANSPORT_LIMIT = MAX_BYTES + 2 * 1024**2
 DOWNLOAD_TIMEOUT = 120
 FIELDS = {"platform", "source_sha", "vcpkg_sha", "producer_sha", "producer_ref",
-          "artifact_id", "run_id", "sha256"}
+          "release_id", "asset_id", "sha256"}
 
 
 def select(policy, platform, source_sha, vcpkg_sha):
@@ -42,7 +40,7 @@ def select(policy, platform, source_sha, vcpkg_sha):
                        for k in ("source_sha", "vcpkg_sha", "producer_sha"))
                 or not isinstance(entry["producer_ref"], str) or not TAG.fullmatch(entry["producer_ref"])
                 or not isinstance(entry["sha256"], str) or not DIGEST.fullmatch(entry["sha256"])
-                or any(type(entry[k]) is not int or entry[k] <= 0 for k in ("artifact_id", "run_id"))):
+                or any(type(entry[k]) is not int or entry[k] <= 0 for k in ("release_id", "asset_id"))):
             raise ValueError("invalid approved bundle identity")
         key = (entry["platform"], entry["source_sha"], entry["vcpkg_sha"])
         if key in seen:
@@ -58,51 +56,43 @@ def gh_json(endpoint):
         ["gh", "api", "--method", "GET", endpoint], timeout=DOWNLOAD_TIMEOUT))
 
 
-def download_candidate(entry, directory):
-    endpoint = f"repos/{REPO}/actions/artifacts/{entry['artifact_id']}"
-    meta = gh_json(endpoint)
-    if not isinstance(meta, dict) or not isinstance(meta.get("workflow_run"), dict):
-        raise ValueError("invalid artifact metadata")
-    run = meta["workflow_run"]
-    size = meta.get("size_in_bytes")
-    if (meta.get("id") != entry["artifact_id"]
-            or meta.get("name") != f"candidate-vcpkg-{entry['platform']}"
-            or meta.get("expired") is not False
-            or run.get("id") != entry["run_id"]
-            or run.get("head_sha") != entry["producer_sha"]
-            or type(size) is not int or not 0 < size <= TRANSPORT_LIMIT):
-        raise ValueError("artifact metadata mismatch")
-    transport = directory / "transport.zip"
-    # The GitHub archive is only transport; its metadata is not authorization.
-    # Bound actual downloaded size as well as advertised size. gh handles auth
-    # and signed redirects; do not extract the untrusted transport wholesale.
-    with transport.open("xb") as output:
-        subprocess.run(["gh", "api", "--method", "GET", endpoint + "/zip"],
+def download_asset(asset_id, destination, size):
+    endpoint = f"repos/{REPO}/releases/assets/{asset_id}"
+    with destination.open("xb") as output:
+        subprocess.run(["gh", "api", "--method", "GET",
+                        "-H", "Accept: application/octet-stream", endpoint],
                        stdout=output, check=True, timeout=DOWNLOAD_TIMEOUT)
-    if not 0 < transport.stat().st_size <= TRANSPORT_LIMIT:
-        raise ValueError("artifact transport exceeds size limit")
-    inner = directory / f"bundle-{entry['platform']}.zip"
-    unpack_transport(transport, inner)
+    if destination.stat().st_size != size:
+        raise ValueError("release asset size mismatch")
+
+
+def download_candidate(entry, directory):
+    tag = entry["producer_ref"].removeprefix("refs/tags/")
+    release = gh_json(f"repos/{REPO}/releases/tags/{tag}")
+    if (not isinstance(release, dict)
+            or release.get("id") != entry["release_id"]
+            or release.get("tag_name") != tag
+            or release.get("immutable") is not True
+            or release.get("draft") is not False
+            or not isinstance(release.get("assets"), list)):
+        raise ValueError("release is not the approved immutable release")
+    name = f"bundle-{entry['platform']}.zip"
+    assets = [asset for asset in release["assets"]
+              if isinstance(asset, dict) and asset.get("name") == name]
+    if len(assets) != 1:
+        raise ValueError("missing or ambiguous release asset")
+    asset = assets[0]
+    size = asset.get("size")
+    if (asset.get("id") != entry["asset_id"]
+            or asset.get("state") != "uploaded"
+            or asset.get("digest") != "sha256:" + entry["sha256"]
+            or type(size) is not int or not 0 < size <= MAX_BYTES):
+        raise ValueError("release asset identity mismatch")
+    # Release metadata gates transport, not trust. The independently pinned
+    # digest and exact build provenance are verified again by restore().
+    inner = directory / name
+    download_asset(entry["asset_id"], inner, size)
     return inner
-
-
-def unpack_transport(transport, inner):
-    with zipfile.ZipFile(transport) as archive:
-        entries = archive.infolist()
-        if len(entries) != 1:
-            raise ValueError("invalid artifact transport member count")
-        item = entries[0]
-        if (item.orig_filename != inner.name or item.filename != inner.name
-                or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)
-                or item.flag_bits & 1 or not 0 < item.file_size <= MAX_BYTES):
-            raise ValueError("invalid artifact transport member")
-        with archive.open(item) as source, inner.open("xb") as output:
-            remaining = MAX_BYTES
-            while chunk := source.read(min(1024**2, remaining + 1)):
-                remaining -= len(chunk)
-                if remaining < 0:
-                    raise ValueError("artifact member exceeds size limit")
-                output.write(chunk)
 
 
 def prepare(policy_path, platform, source_sha, vcpkg_sha, runner_temp):

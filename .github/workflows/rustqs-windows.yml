@@ -1981,7 +1981,6 @@ jobs:
   build:
     permissions:
       contents: read
-      actions: read
       attestations: read
     needs: [verify_workflow_identity, bridge, topmost, prepare_branding_assets]
     runs-on: windows-2022

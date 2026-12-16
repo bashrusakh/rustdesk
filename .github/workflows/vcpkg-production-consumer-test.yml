@@ -12,7 +12,6 @@ on:
       - '.github/workflows/rustqs-*.yml'
 permissions:
   contents: read
-  actions: read
   attestations: read
 jobs:
   verify:
@@ -26,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts -p test_consume_vcpkg_bundle.py -v
-      - name: Live transport of previously built candidate (temporary)
+      - name: Live release binary transport (temporary)
         if: github.event_name == 'push' && github.ref == 'refs/heads/issue-32/vcpkg-production-consumer'
         env:
           GH_TOKEN: ${{ github.token }}

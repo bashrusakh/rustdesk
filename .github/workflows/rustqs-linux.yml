@@ -71,7 +71,6 @@ jobs:
   build:
     permissions:
       contents: read
-      actions: read
       attestations: read
     needs: [verify_workflow_identity, bridge]
     runs-on: ubuntu-24.04

@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -7,15 +8,15 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from consume_vcpkg_bundle import download_candidate, prepare, select, unpack_transport, REPO, SIGNER
-from vcpkg_bundle import verify_digest, restore
+from consume_vcpkg_bundle import download_asset, download_candidate, gh_json, prepare, REPO, SIGNER
+from vcpkg_bundle import verify_digest
 
 SOURCE = "b1af662d0b43fd238b9379dc3934642d0b970bea"
 VCPKG = "9e593bb18ea69cc5095e012465dcd675a822ed0d"
 PRODUCER = "1e36801e5b5a5d4216dcb6acb0f8c0b359f6c392"
 ENTRY = dict(platform="linux", source_sha=SOURCE, vcpkg_sha=VCPKG,
              producer_sha=PRODUCER, producer_ref="refs/tags/vcpkg-deps-test",
-             artifact_id=17027529067, run_id=49854898952,
+             release_id=123, asset_id=456,
              sha256="b6bef028cb117f2f3c42f33d9fa03afcea6179a014174bc9ee66a79f35e86baf")
 
 
@@ -77,29 +78,59 @@ class ConsumerTest(unittest.TestCase):
         self.assertEqual(self.consume(), "clear")
         verify.assert_called_once()
 
-    def test_transport(self):
-        inner = self.root / "bundle-linux.zip"
-        transport = self.root / "transport.zip"
-        for name in ("../bundle-linux.zip", "other.zip", "bundle-linux.zip"):
-            with zipfile.ZipFile(transport, "w") as archive:
-                archive.writestr(name, b"fixture")
-                if name == "bundle-linux.zip":
-                    archive.writestr("extra", b"fixture")
-            with self.assertRaises(ValueError):
-                unpack_transport(transport, inner)
-            self.assertFalse(inner.exists())
-        with zipfile.ZipFile(transport, "w") as archive:
-            archive.writestr(inner.name, b"fixture")
-        unpack_transport(transport, inner)
-        self.assertEqual(inner.read_bytes(), b"fixture")
+    @patch("consume_vcpkg_bundle.download_asset")
+    @patch("consume_vcpkg_bundle.gh_json")
+    def test_immutable_release_identity(self, metadata, download):
+        asset = dict(id=ENTRY["asset_id"], name="bundle-linux.zip", state="uploaded",
+                     digest="sha256:" + ENTRY["sha256"], size=100)
+        release = dict(id=ENTRY["release_id"], tag_name="vcpkg-deps-test",
+                       immutable=True, draft=False, assets=[asset])
+        metadata.return_value = release
+        self.assertEqual(download_candidate(ENTRY, self.root), self.root / "bundle-linux.zip")
+        metadata.assert_called_once_with(f"repos/{REPO}/releases/tags/vcpkg-deps-test")
+        download.assert_called_once_with(ENTRY["asset_id"], self.root / "bundle-linux.zip", 100)
+        for bad in (
+            dict(release, immutable=False), dict(release, immutable=None),
+            dict(release, draft=True), dict(release, id=999),
+            dict(release, tag_name="vcpkg-deps-other"),
+            dict(release, assets=[]), dict(release, assets=[asset, asset]),
+            dict(release, assets=[dict(asset, id=999)]),
+            dict(release, assets=[dict(asset, digest="sha256:"+"0"*64)]),
+            dict(release, assets=[dict(asset, size=0)]),
+            dict(release, assets=[dict(asset, size=1024**3)]),
+            dict(release, assets=[dict(asset, state="new")]),
+        ):
+            with self.subTest(bad=bad):
+                metadata.return_value = bad
+                download.reset_mock()
+                with self.assertRaises(ValueError):
+                    download_candidate(ENTRY, self.root)
+                download.assert_not_called()
 
-    @unittest.skipUnless(os.environ.get("TEST_REAL_TRANSPORT") == "1", "requires live GitHub artifact")
-    def test_live_transport_and_unapproved_tag(self):
-        candidate = download_candidate(ENTRY, self.root)
-        verify_digest(candidate, ENTRY["sha256"])
-        with self.assertRaises(subprocess.CalledProcessError):
-            restore(candidate, self.root / "rejected", ENTRY["sha256"], REPO, SIGNER,
-                    PRODUCER, ENTRY["producer_ref"])
-        self.assertFalse((self.root / "rejected").exists())
-        self.write(ENTRY)
-        self.assertEqual(self.consume(), "clear")
+    @patch("consume_vcpkg_bundle.subprocess.run")
+    def test_asset_size_and_binary_download(self, gh):
+        def write(args, stdout, **kwargs):
+            self.assertIn("Accept: application/octet-stream", args)
+            stdout.write(b"fixture")
+        gh.side_effect = write
+        dest = self.root / "asset.zip"
+        download_asset(456, dest, 7)
+        self.assertEqual(dest.read_bytes(), b"fixture")
+        with self.assertRaisesRegex(ValueError, "size mismatch"):
+            download_asset(456, self.root / "other.zip", 8)
+
+    @unittest.skipUnless(os.environ.get("TEST_REAL_TRANSPORT") == "1", "requires live GitHub release")
+    def test_live_release_transport(self):
+        # Exercise the actual binary endpoint against an existing public asset.
+        # This is not a dependency approval or a positive immutable-release test.
+        release = gh_json(f"repos/{REPO}/releases/tags/offline-assets-1.5.5")
+        asset = next(a for a in release["assets"] if a["id"] == 880273762)
+        expected = "e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781"
+        self.assertEqual(asset["digest"], "sha256:" + expected)
+        download_asset(asset["id"], self.root / "asset.zip", asset["size"])
+        verify_digest(self.root / "asset.zip", expected)
+        # Existing offline-assets release must never satisfy dependency policy.
+        with self.assertRaises(ValueError):
+            download_candidate(dict(ENTRY, release_id=release["id"],
+                                    producer_ref="refs/tags/offline-assets-1.5.5",
+                                    asset_id=asset["id"]), self.root)
