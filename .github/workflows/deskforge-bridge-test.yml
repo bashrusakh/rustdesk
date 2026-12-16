@@ -1,0 +1,85 @@
+name: DeskForge bridge regression
+on:
+  pull_request:
+    branches: ['rustqs/workflow-v*']
+    paths:
+      - '.github/workflows/bridge.yml'
+      - '.github/workflows/deskforge-bridge-test.yml'
+      - '.github/scripts/write_artifact_manifest.py'
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: b1af662d0b43fd238b9379dc3934642d0b970bea
+  SOURCE_VERSION: '1.5.5'
+
+jobs:
+  payload:
+    runs-on: ubuntu-24.04
+    outputs:
+      enc_payload: ${{ steps.payload.outputs.enc_payload }}
+    steps:
+      - name: Create public synthetic DFP1 payload
+        id: payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import hmac
+          import json
+          import os
+          import subprocess
+
+          # Public fixture, never a production key or client configuration.
+          key = b"deskforge-bridge-public-regression-fixture"
+          salt = os.urandom(16)
+          derived = hashlib.pbkdf2_hmac("sha256", key, salt, 100000, 80)
+          payload = json.dumps({
+              "source_sha": os.environ["SOURCE_SHA"],
+              "version": os.environ["SOURCE_VERSION"],
+              "workflow_sha": os.environ["GITHUB_SHA"],
+              "workflow_repo": os.environ["GITHUB_REPOSITORY"],
+          }).encode()
+          ciphertext = subprocess.check_output(
+              ["openssl", "enc", "-aes-256-cbc", "-K", derived[:32].hex(),
+               "-iv", derived[32:48].hex()], input=payload)
+          envelope = b"DFP1" + salt + ciphertext
+          encoded = base64.b64encode(envelope + hmac.new(derived[48:], envelope, hashlib.sha256).digest())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("enc_payload=" + encoded.decode() + "\n")
+          PY
+
+  bridge:
+    needs: payload
+    uses: ./.github/workflows/bridge.yml
+    with:
+      enc_payload: ${{ needs.payload.outputs.enc_payload }}
+      workflow_sha: ${{ github.sha }}
+      use-cache: false
+    secrets:
+      WORKFLOW_PAYLOAD_KEY: deskforge-bridge-public-regression-fixture
+
+  verify:
+    needs: bridge
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          path: artifacts
+      - name: Verify the single bridge artifact using the production verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          artifacts=(artifacts/*)
+          test "${#artifacts[@]}" -eq 1
+          test "${artifacts[0]}" = artifacts/bridge-artifact
+          python3 .github/scripts/write_artifact_manifest.py \
+            --verify-bridge --output artifacts/bridge-artifact \
+            --expected-source-sha "$SOURCE_SHA" --expected-version "$SOURCE_VERSION" \
+            --workflow-sha "$GITHUB_SHA" --workflow-ref "$GITHUB_REF"
