@@ -97,11 +97,27 @@ jobs:
                wget
 
 
-      - name: Set swap as in Linux producer
+      - name: Ensure at least 12 GiB of swap
         if: inputs.platform == 'linux'
-        uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c
-        with:
-          swap-size-gb: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          swapon --show --bytes
+          target=$((12 * 1024 * 1024 * 1024))
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          if (( current < target )); then
+            # Keep runner-provisioned swap (including zram) intact.
+            additional=$((target - current))
+            swapfile=$(sudo mktemp /var/tmp/deskforge-swap.XXXXXXXX)
+            sudo chmod 600 "$swapfile"
+            sudo fallocate -l "$additional" "$swapfile"
+            sudo mkswap "$swapfile"
+            sudo swapon "$swapfile"
+          fi
+          swapon --show --bytes
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          # Swap metadata uses one page; permit at most a page of overhead.
+          test "$current" -ge "$((target - $(getconf PAGESIZE)))"
 
       - name: Setup Android NDK
         if: inputs.platform == 'android'
