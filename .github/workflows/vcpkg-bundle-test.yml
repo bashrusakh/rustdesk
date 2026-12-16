@@ -1,0 +1,21 @@
+name: vcpkg bundle verification regression
+on:
+  pull_request:
+    branches: ['rustqs/workflow-v*']
+    paths:
+      - '.github/scripts/vcpkg_bundle.py'
+      - '.github/scripts/test_vcpkg_bundle.py'
+      - '.github/workflows/vcpkg-bundle-test.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts -p test_vcpkg_bundle.py -v

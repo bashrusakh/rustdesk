@@ -1,0 +1,27 @@
+name: Synthetic alternate attestation signer
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+jobs:
+  attest:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/test_vcpkg_attestation.py create "${{ runner.temp }}/vcpkg-other-signer/other.zip"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/vcpkg-other-signer/other.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: synthetic-vcpkg-other-signer
+          path: ${{ runner.temp }}/vcpkg-other-signer/other.zip
+          retention-days: 7
+          if-no-files-found: error
