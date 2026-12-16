@@ -401,6 +401,10 @@ jobs:
           cp -- "$source_helper" "$helper_path"
           chmod 700 "$helper_path"
           printf 'MANIFEST_HELPER_PATH=%s\n' "$helper_path" >> "$GITHUB_ENV"
+          signing_helper="${RUNNER_TEMP}/deskforge-sign-android-apk.sh"
+          cp -- .github/scripts/sign-android-apk.sh "$signing_helper"
+          chmod 700 "$signing_helper"
+          printf 'ANDROID_SIGN_HELPER_PATH=%s\n' "$signing_helper" >> "$GITHUB_ENV"
 
       - name: Checkout source commit
         shell: bash
@@ -659,66 +663,15 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
-          ANDROID_SIGNING_KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_B64 }}
-          ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
-          ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
-          ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           APP="$RQS_APP_NAME"
           export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
           # Increase Gradle JVM memory for CI builds
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
-          # Never publish a runner-generated debug signature. Use the same
-          # operator-owned release key for every version of an application.
+          # Intermediate APK only; the operator key is used by the signing step.
           grep -Eq 'signingConfig[[:space:]]+signingConfigs\.release' flutter/android/app/build.gradle
-          signing_dir=$(mktemp -d)
-          properties="$PWD/flutter/android/key.properties"
-          test ! -e "$properties" || { echo "::error::unexpected source key.properties"; exit 1; }
-          trap 'rm -rf -- "$signing_dir"; rm -f -- "$properties"' EXIT
-          umask 077
-          export SIGNING_STORE_FILE="$signing_dir/release.keystore"
-          export SIGNING_PROPERTIES="$properties"
-          python3 - <<'PY'
-          import base64
-          import os
-          import pathlib
-
-          names = ("ANDROID_SIGNING_KEYSTORE_B64", "ANDROID_SIGNING_STORE_PASSWORD",
-                   "ANDROID_SIGNING_KEY_ALIAS", "ANDROID_SIGNING_KEY_PASSWORD")
-          if any(not os.environ.get(name) for name in names):
-              raise SystemExit("Android release signing secrets are required")
-          try:
-              keystore = base64.b64decode(os.environ[names[0]], validate=True)
-          except ValueError:
-              raise SystemExit("Android release keystore must be valid base64") from None
-          if not keystore:
-              raise SystemExit("Android release keystore is empty")
-          pathlib.Path(os.environ["SIGNING_STORE_FILE"]).write_bytes(keystore)
-
-          # Java Properties.load(InputStream) expects ISO-8859-1 and escapes.
-          # Encode every UTF-16 code unit so whitespace and punctuation cannot
-          # alter the property structure.
-          def escape(value):
-              data = value.encode("utf-16-be")
-              return "".join("\\u%04x" % int.from_bytes(data[i:i+2], "big")
-                             for i in range(0, len(data), 2))
-
-          values = {
-              "storeFile": os.environ["SIGNING_STORE_FILE"],
-              "storePassword": os.environ[names[1]],
-              "keyAlias": os.environ[names[2]],
-              "keyPassword": os.environ[names[3]],
-          }
-          pathlib.Path(os.environ["SIGNING_PROPERTIES"]).write_text(
-              "".join(f"{key}={escape(value)}\n" for key, value in values.items()),
-              encoding="ascii",
-          )
-          PY
-          expected_signer=$(keytool -exportcert -keystore "$SIGNING_STORE_FILE" \
-            -alias "$ANDROID_SIGNING_KEY_ALIAS" -storepass:env ANDROID_SIGNING_STORE_PASSWORD \
-            | sha256sum | cut -d' ' -f1)
-          unset ANDROID_SIGNING_KEYSTORE_B64 ANDROID_SIGNING_STORE_PASSWORD ANDROID_SIGNING_KEY_ALIAS ANDROID_SIGNING_KEY_PASSWORD
+          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
           # Ensure jniLibs are in place
           mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
           cp ./target/aarch64-linux-android/release/liblibrustdesk.so \
@@ -732,11 +685,6 @@ jobs:
            mkdir -p ./output
            apk="flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
            test -f "$apk" || { echo "FAIL: expected APK not found at $apk"; exit 1; }
-           apksigner=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-           test -x "$apksigner"
-           "$apksigner" verify --print-certs "$apk" > "$signing_dir/certificate.txt"
-           actual_signer=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' "$signing_dir/certificate.txt")
-           [ "$actual_signer" = "$expected_signer" ] || { echo "::error::APK signing certificate mismatch"; exit 1; }
            apk_count=$(python3 -c 'from pathlib import Path; print(sum(1 for path in Path("flutter/build/app/outputs/flutter-apk").glob("*.apk") if path.is_file()))')
            [ "$apk_count" = "1" ] || { echo "FAIL: expected exactly one arm64 APK, found $apk_count"; exit 1; }
            if [ -n "${RQS_CUSTOM_TXT_FILE:-}" ]; then
@@ -752,8 +700,20 @@ jobs:
                   raise SystemExit("FAIL: custom_.txt is not packaged in Flutter Android assets")
           PY
            fi
-           cp "$apk" "./output/${APP}.apk"
-           ls -lh ./output/
+           echo "Intermediate APK built; signing is required before publication."
+
+      - name: Sign and verify release APK
+        shell: bash
+        env:
+          ANDROID_SIGNING_KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_B64 }}
+          ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
+          ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
+          ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bash "${ANDROID_SIGN_HELPER_PATH:?}" \
+            flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            "output/${RQS_APP_NAME}.apk"
 
       - name: Assert exact output and write artifact manifest
         shell: bash

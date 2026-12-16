@@ -13,8 +13,11 @@ Set these GitHub Actions repository secrets in the client fork:
 - `ANDROID_SIGNING_KEY_PASSWORD`: private key password
 
 The Android workflow requires all four secrets, signs the release APK with the
-configured key, verifies the APK's signer against the keystore certificate, and
-removes temporary signing files. Missing or invalid signing material fails the
+configured key in a separate post-build step (the intermediate debug-signed APK
+is never published), verifies the final APK's signer against the keystore
+certificate, and removes temporary signing files. Credentials are not passed
+to Flutter/Gradle or written into the source tree. The signing step shares the
+build runner; this does not establish a separate runner trust boundary. Missing or invalid signing material fails the
 build rather than falling back to a debug signature.
 
 A new signing key cannot update an app signed with a different key. Preserve the
