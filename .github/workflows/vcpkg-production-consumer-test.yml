@@ -1,0 +1,34 @@
+name: vcpkg production consumer regression
+on:
+  push:
+    branches: ['issue-32/vcpkg-production-consumer']
+  pull_request:
+    branches: ['rustqs/workflow-v*', 'issue-32/vcpkg-dependency-producer']
+    paths:
+      - '.github/scripts/consume_vcpkg_bundle.py'
+      - '.github/scripts/test_consume_vcpkg_bundle.py'
+      - '.github/vcpkg-approved-bundles.json'
+      - '.github/workflows/vcpkg-production-consumer-test.yml'
+      - '.github/workflows/rustqs-*.yml'
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s .github/scripts -p test_consume_vcpkg_bundle.py -v
+      - name: Live transport of previously built candidate (temporary)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/issue-32/vcpkg-production-consumer'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_REAL_TRANSPORT: '1'
+        run: python3 -m unittest discover -s .github/scripts -p test_consume_vcpkg_bundle.py -v

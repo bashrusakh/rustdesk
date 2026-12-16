@@ -26,7 +26,7 @@ FIELDS = {"platform", "source_sha", "vcpkg_sha", "producer_sha", "producer_ref",
 
 
 def select(policy, platform, source_sha, vcpkg_sha):
-    if not isinstance(policy, dict) or set(policy) != {"version", "bundles"} or policy["version"] != 1:
+    if not isinstance(policy, dict) or set(policy) != {"version", "bundles"} or type(policy["version"]) is not int or policy["version"] != 1:
         raise ValueError("invalid bundle policy schema")
     if not isinstance(policy["bundles"], list):
         raise ValueError("invalid bundle policy entries")
@@ -61,7 +61,9 @@ def gh_json(endpoint):
 def download_candidate(entry, directory):
     endpoint = f"repos/{REPO}/actions/artifacts/{entry['artifact_id']}"
     meta = gh_json(endpoint)
-    run = meta.get("workflow_run") or {}
+    if not isinstance(meta, dict) or not isinstance(meta.get("workflow_run"), dict):
+        raise ValueError("invalid artifact metadata")
+    run = meta["workflow_run"]
     size = meta.get("size_in_bytes")
     if (meta.get("id") != entry["artifact_id"]
             or meta.get("name") != f"candidate-vcpkg-{entry['platform']}"
@@ -105,14 +107,14 @@ def unpack_transport(transport, inner):
 
 def prepare(policy_path, platform, source_sha, vcpkg_sha, runner_temp):
     # Unique directory, never restore or reuse an existing writable cache.
-    root = Path(tempfile.mkdtemp(prefix="deskforge-vcpkg-", dir=runner_temp))
-    destination = root / "packages"
     try:
         policy = json.loads(policy_path.read_text(encoding="utf-8"))
         entry = select(policy, platform, source_sha, vcpkg_sha)
         if entry is None:
             print("No approved vcpkg bundle; clean build", flush=True)
             return "clear"
+        root = Path(tempfile.mkdtemp(prefix="deskforge-vcpkg-", dir=runner_temp))
+        destination = root / "packages"
         with tempfile.TemporaryDirectory(dir=root) as tmp:
             candidate = download_candidate(entry, Path(tmp))
             restore(candidate, destination, entry["sha256"], REPO, SIGNER,
