@@ -1,0 +1,47 @@
+name: Linux swap regression
+on:
+  pull_request:
+    branches: ['rustqs/workflow-v*']
+    paths:
+      - '.github/workflows/rustqs-linux.yml'
+      - '.github/workflows/linux-swap-test.yml'
+permissions:
+  contents: read
+
+jobs:
+  swap:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Exercise actual Linux producer swap step
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib
+          import subprocess
+          import textwrap
+
+          source = pathlib.Path(".github/workflows/rustqs-linux.yml").read_text()
+          step = source.split("      - name: Ensure at least 12 GiB of swap\n", 1)[1]
+          lines = step.split("        run: |\n", 1)[1].splitlines()
+          end = next(i for i, line in enumerate(lines) if line.strip() and not line.startswith("          "))
+          script = textwrap.dedent("\n".join(lines[:end]))
+
+          def active_swap():
+              rows = subprocess.check_output(
+                  ["swapon", "--show=NAME,SIZE", "--bytes", "--noheadings", "--raw"], text=True
+              ).splitlines()
+              return {name: int(size) for name, size in (row.split() for row in rows)}
+
+          before = active_swap()
+          subprocess.run(["bash", "-c", script], check=True)
+          after = active_swap()
+          assert before.items() <= after.items(), (before, after)
+          assert sum(after.values()) >= 12 * 1024**3 - int(subprocess.check_output(["getconf", "PAGESIZE"]))
+          subprocess.run(["bash", "-c", script], check=True)
+          assert active_swap() == after, "second invocation allocated additional swap"
+          print("Existing swap preserved; capacity and repeat invocation verified")
+          PY
