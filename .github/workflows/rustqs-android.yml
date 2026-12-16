@@ -434,7 +434,7 @@ jobs:
           set -euo pipefail
           dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-policy"
           mkdir "$dir"
-          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py .github/vcpkg-approved-bundles.json "$dir/"
+          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py .github/scripts/vcpkg_inputs.py "$dir/"
 
       - name: Checkout source commit
         shell: bash
@@ -679,7 +679,7 @@ jobs:
           test ! -e "$root/installed/vcpkg/status"
           python3 "$temp/deskforge-vcpkg-policy/consume_vcpkg_bundle.py" \
             --platform android --source-sha "$(git rev-parse HEAD)" \
-            --vcpkg-sha "$VCPKG_COMMIT_ID" --runner-temp "$temp"
+            --vcpkg-sha "$VCPKG_COMMIT_ID" --toolchain "ubuntu-24.04/ndk-${NDK_VERSION}/arm64-android" --runner-temp "$temp"
 
       - name: Install vcpkg dependencies (opus, vpx, ffmpeg, etc.) for Android arm64
         env:
