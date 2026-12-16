@@ -30,6 +30,17 @@ def verify_digest(archive, expected):
         raise ValueError("bundle digest mismatch")
 
 
+def verify_attestation(archive, repo, workflow, signer_sha, source_ref):
+    """Verify signed provenance for the exact expected workflow and ref."""
+    subprocess.run(
+        ["gh", "attestation", "verify", str(archive), "--repo", repo,
+         "--signer-workflow", workflow, "--signer-digest", signer_sha,
+         "--source-digest", signer_sha, "--source-ref", source_ref,
+         "--deny-self-hosted-runners"],
+        check=True,
+    )
+
+
 def restore(archive, destination, expected, repo, workflow, signer_sha, source_ref):
     # All policy values must come from reviewed workflow-owned configuration,
     # never from the archive, its download response, or a customer payload.
@@ -42,13 +53,7 @@ def restore(archive, destination, expected, repo, workflow, signer_sha, source_r
     if archive.stat().st_size > MAX_BYTES:
         raise ValueError("bundle exceeds size limit")
     verify_digest(archive, expected)
-    subprocess.run(
-        ["gh", "attestation", "verify", str(archive), "--repo", repo,
-         "--signer-workflow", workflow, "--signer-digest", signer_sha,
-         "--source-digest", signer_sha, "--source-ref", source_ref,
-         "--deny-self-hosted-runners"],
-        check=True,
-    )
+    verify_attestation(archive, repo, workflow, signer_sha, source_ref)
     # The outer archive only transports opaque native vcpkg ZIP files.
     # Do not extract arbitrary paths, links or metadata from it.
     with zipfile.ZipFile(archive) as bundle:
