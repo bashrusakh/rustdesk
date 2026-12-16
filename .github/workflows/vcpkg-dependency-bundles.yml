@@ -220,3 +220,62 @@ jobs:
           path: ${{ runner.temp }}/candidate/bundle-${{ matrix.platform }}.zip
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    if: github.repository == 'bashrusakh/rustdesk' && github.ref_type == 'tag' && startsWith(github.ref_name, 'vcpkg-deps-') && github.ref_protected
+    needs: attest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: candidate-vcpkg-*
+          path: ${{ runner.temp }}/release-bundles
+          merge-multiple: true
+      - name: Verify and publish dependency release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release-bundles"
+          for platform in windows linux android; do
+            file="bundle-$platform.zip"
+            test -s "$file"
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/vcpkg-dependency-bundles.yml" \
+              --signer-digest "$GITHUB_SHA" --source-digest "$GITHUB_SHA" \
+              --source-ref "$GITHUB_REF" --deny-self-hosted-runners
+          done
+          # Never replace assets in an existing release. A failed publication
+          # can be inspected as a draft; do not silently overwrite it on rerun.
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --latest=false --title "vcpkg dependencies $GITHUB_REF_NAME" \
+            --notes "Native dependency bundles; publication is not production approval." \
+            bundle-windows.zip bundle-linux.zip bundle-android.zip
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release.json
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import hashlib, json, os
+          from pathlib import Path
+          release = json.loads(Path("release.json").read_text())
+          assert release["tag_name"] == os.environ["GITHUB_REF_NAME"] and not release["draft"]
+          records = []
+          for platform in ("windows", "linux", "android"):
+              name = f"bundle-{platform}.zip"
+              assets = [a for a in release["assets"] if a["name"] == name]
+              assert len(assets) == 1
+              with open(name, "rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              assert assets[0]["digest"] == "sha256:" + digest
+              records.append(dict(platform=platform, vcpkg_sha=os.environ["VCPKG_COMMIT_ID"],
+                                  producer_sha=os.environ["GITHUB_SHA"], producer_ref=os.environ["GITHUB_REF"],
+                                  release_id=release["id"], asset_id=assets[0]["id"], sha256=digest))
+          print("Proposed policy (review required):")
+          print("\x60\x60\x60json")
+          print(json.dumps({"version": 1, "bundles": records}, indent=2))
+          print("\x60\x60\x60")
+          PY
