@@ -31,6 +31,7 @@ jobs:
 
   warm:
     needs: populate
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:

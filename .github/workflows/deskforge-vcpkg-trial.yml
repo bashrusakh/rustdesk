@@ -158,26 +158,28 @@ jobs:
           case "$PLATFORM" in
             windows)
               export VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static
-              "$root/vcpkg" install --triplet x64-windows-static --x-install-root="$root/installed" | tee "$RUNNER_TEMP/install.log"
+              "$root/vcpkg" install --triplet x64-windows-static --x-install-root="$root/installed" 2>&1 | tee "$RUNNER_TEMP/install.log"
               ;;
             linux)
-              "$root/vcpkg" install --triplet x64-linux --x-install-root="$root/installed" | tee "$RUNNER_TEMP/install.log"
+              "$root/vcpkg" install --triplet x64-linux --x-install-root="$root/installed" 2>&1 | tee "$RUNNER_TEMP/install.log"
               ;;
             android)
-              ./flutter/build_android_deps.sh arm64-v8a | tee "$RUNNER_TEMP/install.log"
+              ./flutter/build_android_deps.sh arm64-v8a 2>&1 | tee "$RUNNER_TEMP/install.log"
               ;;
           esac
           elapsed=$((SECONDS-start))
           test -s "$root/installed/vcpkg/status"
           count=$(find "$CACHE_DIR" -type f -name '*.zip' | wc -l | tr -d ' ')
-          bytes=$(du -sk "$CACHE_DIR" | cut -f1)
+          kib=$(du -sk "$CACHE_DIR" | cut -f1)
           if [[ "$PHASE" == populate || "$PHASE" == warm ]]; then test "$count" -gt 0; fi
           {
             echo "### $PLATFORM / $PHASE"
             echo "Install seconds: $elapsed"
             echo "Cache packages: $count"
-            echo "Cache KiB: $bytes"
+            echo "Cache KiB: $kib"
             echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo 'Installed package identities:'
+            grep -E '^(Package|Architecture|Version|Abi):' "$root/installed/vcpkg/status"
             echo 'Restore/build messages:'
             grep -Ei 'Restored [0-9]+ package|Building [0-9]+/|Building package|Stored binaries' "$RUNNER_TEMP/install.log" || true
           } >> "$GITHUB_STEP_SUMMARY"
