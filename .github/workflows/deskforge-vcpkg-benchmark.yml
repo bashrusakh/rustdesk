@@ -1,0 +1,41 @@
+name: TEMP DeskForge vcpkg benchmark
+on:
+  pull_request:
+    branches: ['rustqs/workflow-v*']
+    paths:
+      - '.github/workflows/deskforge-vcpkg-benchmark.yml'
+      - '.github/workflows/deskforge-vcpkg-trial.yml'
+permissions:
+  contents: read
+
+jobs:
+  cold:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux, android]
+    uses: ./.github/workflows/deskforge-vcpkg-trial.yml
+    with:
+      platform: ${{ matrix.platform }}
+      phase: cold
+
+  populate:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux, android]
+    uses: ./.github/workflows/deskforge-vcpkg-trial.yml
+    with:
+      platform: ${{ matrix.platform }}
+      phase: populate
+
+  warm:
+    needs: populate
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux, android]
+    uses: ./.github/workflows/deskforge-vcpkg-trial.yml
+    with:
+      platform: ${{ matrix.platform }}
+      phase: warm

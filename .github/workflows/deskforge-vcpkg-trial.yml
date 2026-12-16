@@ -1,0 +1,190 @@
+name: TEMP DeskForge vcpkg dependency trial
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      phase:
+        required: true
+        type: string
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: b1af662d0b43fd238b9379dc3934642d0b970bea
+  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  VCPKG_ROOT: ${{ inputs.platform == 'windows' && 'C:\deskforge-vcpkg' || '/opt/artifacts/vcpkg' }}
+  CACHE_KEY: deskforge-exp-vcpkg-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.platform }}
+  VCPKG_BINARY_SOURCES: clear
+
+jobs:
+  trial:
+    runs-on: ${{ inputs.platform == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - name: Validate experiment inputs
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          PHASE: ${{ inputs.phase }}
+        run: |
+          set -euo pipefail
+          case "$PLATFORM" in windows|linux|android) ;; *) exit 1 ;; esac
+          case "$PHASE" in cold|populate|warm) ;; *) exit 1 ;; esac
+          echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Linux producer prerequisites
+        if: inputs.platform == 'linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y nasm libva-dev libvdpau-dev imagemagick \
+            libgtk-3-dev libxcb-randr0-dev libxdo-dev libxfixes-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev libpulse-dev \
+            libpam0g-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libunwind-dev libclang-dev llvm-dev \
+            build-essential cmake ninja-build pkg-config \
+            libssl-dev libayatana-appindicator3-dev wget
+
+      - name: Android producer prerequisites
+        if: inputs.platform == 'android'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+               clang \
+               cmake \
+               curl \
+               gcc-multilib \
+               git \
+               g++ \
+               g++-multilib \
+               libayatana-appindicator3-dev \
+               libasound2-dev \
+               libc6-dev \
+               libclang-dev \
+               libunwind-dev \
+               libgstreamer1.0-dev \
+               libgstreamer-plugins-base1.0-dev \
+               libgtk-3-dev \
+               libpam0g-dev \
+               libpulse-dev \
+               libva-dev \
+               libxcb-randr0-dev \
+               libxcb-shape0-dev \
+               libxcb-xfixes0-dev \
+               libxdo-dev \
+               libxfixes-dev \
+               llvm-dev \
+               nasm \
+               ninja-build \
+               openjdk-17-jdk-headless \
+               pkg-config \
+               tree \
+               wget
+
+
+      - name: Set swap as in Linux producer
+        if: inputs.platform == 'linux'
+        uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c
+        with:
+          swap-size-gb: 12
+
+      - name: Setup Android NDK
+        if: inputs.platform == 'android'
+        id: ndk
+        uses: nttld/setup-ndk@aacaf74664d0f8e1b070a865acb47ee25007386d
+        with:
+          ndk-version: r28c
+          add-to-path: true
+
+      - name: Install LLVM and Clang
+        if: inputs.platform == 'windows'
+        uses: KyleMayes/install-llvm-action@1a3da29f56261a1e1f937ec88f0856a9b8321d7e
+        with:
+          version: '15.0.6'
+
+      - name: Setup pinned vcpkg without an additional bootstrap cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Prepare empty install and cache paths
+        id: paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(cygpath -m "$VCPKG_ROOT" 2>/dev/null || echo "$VCPKG_ROOT")"
+          test "$(git -C "$root" rev-parse HEAD)" = "$VCPKG_COMMIT_ID"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test ! -e "$root/installed/vcpkg/status"
+          dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-trial"
+          mkdir "$dir"
+          echo "directory=$dir" >> "$GITHUB_OUTPUT"
+          "$root/vcpkg" version
+
+      - name: Restore exact experimental cache
+        if: inputs.phase == 'warm'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.paths.outputs.directory }}
+          key: ${{ env.CACHE_KEY }}
+          fail-on-cache-miss: true
+
+      - name: Install identical vcpkg dependencies and record metrics
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          PHASE: ${{ inputs.phase }}
+          CACHE_DIR: ${{ steps.paths.outputs.directory }}
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          root="$(cygpath -m "$VCPKG_ROOT" 2>/dev/null || echo "$VCPKG_ROOT")"
+          export VCPKG_ROOT="$root"
+          case "$PHASE" in
+            cold) export VCPKG_BINARY_SOURCES=clear ;;
+            populate) export VCPKG_BINARY_SOURCES="clear;files,$CACHE_DIR,readwrite" ;;
+            warm) export VCPKG_BINARY_SOURCES="clear;files,$CACHE_DIR,read" ;;
+          esac
+          start=$SECONDS
+          case "$PLATFORM" in
+            windows)
+              export VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static
+              "$root/vcpkg" install --triplet x64-windows-static --x-install-root="$root/installed" | tee "$RUNNER_TEMP/install.log"
+              ;;
+            linux)
+              "$root/vcpkg" install --triplet x64-linux --x-install-root="$root/installed" | tee "$RUNNER_TEMP/install.log"
+              ;;
+            android)
+              ./flutter/build_android_deps.sh arm64-v8a | tee "$RUNNER_TEMP/install.log"
+              ;;
+          esac
+          elapsed=$((SECONDS-start))
+          test -s "$root/installed/vcpkg/status"
+          count=$(find "$CACHE_DIR" -type f -name '*.zip' | wc -l | tr -d ' ')
+          bytes=$(du -sk "$CACHE_DIR" | cut -f1)
+          if [[ "$PHASE" == populate || "$PHASE" == warm ]]; then test "$count" -gt 0; fi
+          {
+            echo "### $PLATFORM / $PHASE"
+            echo "Install seconds: $elapsed"
+            echo "Cache packages: $count"
+            echo "Cache KiB: $bytes"
+            echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo 'Restore/build messages:'
+            grep -Ei 'Restored [0-9]+ package|Building [0-9]+/|Building package|Stored binaries' "$RUNNER_TEMP/install.log" || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save isolated experimental cache
+        if: inputs.phase == 'populate'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.paths.outputs.directory }}
+          key: ${{ env.CACHE_KEY }}
