@@ -510,10 +510,27 @@ jobs:
           components: "rustfmt"
 
       # 12 GB swap: ffmpeg/vcpkg + flutter build eat > 7 GB RAM на ubuntu-24.04 runner.
-      - name: Set Swap Space
-        uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
-        with:
-          swap-size-gb: 12
+      - name: Ensure at least 12 GiB of swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          swapon --show --bytes
+          target=$((12 * 1024 * 1024 * 1024))
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          page_size=$(getconf PAGESIZE)
+          if (( current < target - page_size )); then
+            # Keep runner-provisioned swap (including zram) intact.
+            additional=$((target - current + page_size))
+            swapfile=$(sudo mktemp /var/tmp/deskforge-swap.XXXXXXXX)
+            sudo chmod 600 "$swapfile"
+            sudo fallocate -l "$additional" "$swapfile"
+            sudo mkswap "$swapfile"
+            sudo swapon "$swapfile"
+          fi
+          swapon --show --bytes
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          # Swap metadata uses one page; permit at most a page of overhead.
+          test "$current" -ge "$target" || test "$current" -ge "$((target - page_size))"
 
       - uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
         with:
