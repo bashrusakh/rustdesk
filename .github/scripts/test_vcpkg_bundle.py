@@ -186,5 +186,21 @@ class BundleTest(unittest.TestCase):
         self.assertEqual((destinations[1] / self.name).read_bytes(), b"fixture")
 
 
+    @patch("vcpkg_bundle.subprocess.run")
+    def test_download_replacement_after_verification(self, verify):
+        self.write([(self.name, b"approved package")])
+        expected = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+        def replace_download(args, **kwargs):
+            verified_path = Path(args[3])
+            self.assertNotEqual(verified_path, self.archive)
+            self.assertEqual(hashlib.sha256(verified_path.read_bytes()).hexdigest(), expected)
+            self.write([(self.name, b"unapproved package")])
+
+        verify.side_effect = replace_download
+        self.call(expected)
+        self.assertEqual((self.destination / self.name).read_bytes(), b"approved package")
+
+
 if __name__ == "__main__":
     unittest.main()

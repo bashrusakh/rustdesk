@@ -51,10 +51,27 @@ def restore(archive, destination, expected, repo, workflow, signer_sha, source_r
         raise ValueError("producer must be pinned to an approved tag")
     if destination.exists() or destination.is_symlink():
         raise ValueError("cache destination must not exist")
-    if archive.stat().st_size > MAX_BYTES:
-        raise ValueError("bundle exceeds size limit")
-    verify_digest(archive, expected)
-    verify_attestation(archive, repo, workflow, signer_sha, source_ref)
+    # Verify and extract the same private snapshot, not a mutable download path.
+    # This is not an isolation boundary against arbitrary code running as us;
+    # the caller must use a fresh, trusted runner-temp parent.
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        snapshot = Path(tmp) / "bundle.zip"
+        with archive.open("rb") as source, snapshot.open("xb") as output:
+            remaining = MAX_BYTES
+            while chunk := source.read(min(1024**2, remaining + 1)):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise ValueError("bundle exceeds size limit")
+                output.write(chunk)
+        verify_digest(snapshot, expected)
+        verify_attestation(snapshot, repo, workflow, signer_sha, source_ref)
+        staging = Path(tmp) / "packages"
+        staging.mkdir()
+        extract_verified(snapshot, staging)
+        staging.rename(destination)
+
+
+def extract_verified(archive, staging):
     # The outer archive only transports opaque native vcpkg ZIP files.
     # Do not extract arbitrary paths, links or metadata from it.
     with zipfile.ZipFile(archive) as bundle:
@@ -75,15 +92,11 @@ def restore(archive, destination, expected, repo, workflow, signer_sha, source_r
                     or entry.compress_type != zipfile.ZIP_STORED
                     or entry.file_size <= 0):
                 raise ValueError("invalid package archive entry")
-        with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
-            staging = Path(tmp) / "packages"
-            staging.mkdir()
-            for entry in entries:
-                target = staging / entry.filename
-                target.parent.mkdir(exist_ok=True)
-                with bundle.open(entry) as source, target.open("xb") as output:
-                    shutil.copyfileobj(source, output)
-            staging.rename(destination)
+        for entry in entries:
+            target = staging / entry.filename
+            target.parent.mkdir(exist_ok=True)
+            with bundle.open(entry) as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output)
 
 
 def main():
