@@ -1,0 +1,189 @@
+name: TEMP Linux Rust compile trial
+on:
+  workflow_call:
+    inputs:
+      phase:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: b1af662d0b43fd238b9379dc3934642d0b970bea
+  SOURCE_VERSION: '1.5.5'
+  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  VCPKG_ROOT: /opt/artifacts/vcpkg
+  VCPKG_BINARY_SOURCES: clear
+  CARGO_INCREMENTAL: '0'
+  SCCACHE_CACHE_SIZE: 1G
+  SCCACHE_GHA_ENABLED: 'false'
+  DEB_ARCH: amd64
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout workflow helpers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: workflow
+          persist-credentials: false
+      - name: Checkout pinned source and submodules
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: source
+          submodules: recursive
+          persist-credentials: false
+      - name: Maximize build space as in Linux producer
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h / /opt "$RUNNER_TEMP"
+          sudo rm -rf /opt/ghc /usr/local/lib/android /usr/share/dotnet
+          df -h / /opt "$RUNNER_TEMP"
+
+      - name: Linux producer prerequisites
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y nasm libva-dev libvdpau-dev imagemagick \
+            libgtk-3-dev libxcb-randr0-dev libxdo-dev libxfixes-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev libpulse-dev \
+            libpam0g-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libunwind-dev libclang-dev llvm-dev \
+            build-essential cmake ninja-build pkg-config \
+            libssl-dev libayatana-appindicator3-dev wget
+
+      - name: Ensure at least 12 GiB of swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          swapon --show --bytes
+          target=$((12 * 1024 * 1024 * 1024))
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          page_size=$(getconf PAGESIZE)
+          if (( current < target - page_size )); then
+            # Keep runner-provisioned swap (including zram) intact.
+            additional=$((target - current + page_size))
+            swapfile=$(sudo mktemp /var/tmp/deskforge-swap.XXXXXXXX)
+            sudo chmod 600 "$swapfile"
+            sudo fallocate -l "$additional" "$swapfile"
+            sudo mkswap "$swapfile"
+            sudo swapon "$swapfile"
+          fi
+          swapon --show --bytes
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          # Swap metadata uses one page; permit at most a page of overhead.
+          test "$current" -ge "$target" || test "$current" -ge "$((target - page_size))"
+
+      - name: Install Rust toolchain as in production
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: '1.75'
+          targets: x86_64-unknown-linux-gnu
+          components: rustfmt
+      - name: Setup pinned vcpkg with no shared cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Prepare native dependencies identically for each trial
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$VCPKG_COMMIT_ID"
+          test ! -e "$VCPKG_ROOT/installed/vcpkg/status"
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
+      - name: Restore same-run bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: bridge-artifact
+          path: ${{ runner.temp }}/bridge
+      - name: Verify bridge and apply public synthetic client configuration
+        working-directory: source
+        shell: bash
+        env:
+          PHASE: ${{ inputs.phase }}
+        run: |
+          set -euo pipefail
+          python3 ../workflow/.github/scripts/write_artifact_manifest.py \
+            --verify-bridge --output "$RUNNER_TEMP/bridge" --expected-source-sha "$SOURCE_SHA" \
+            --expected-version "$SOURCE_VERSION" --workflow-sha "$GITHUB_SHA" --workflow-ref "$GITHUB_REF"
+          for file in src/bridge_generated.rs src/bridge_generated.io.rs; do
+            cp "$RUNNER_TEMP/bridge/$file" "$file"
+          done
+          # Actual L1 source change; public fixture only, no production DFP1 or key.
+          fixture=bench-a.invalid
+          if [[ "$PHASE" == changed ]]; then fixture=bench-b.invalid; fi
+          sed -i "s/rs-ny\.rustdesk\.com/$fixture/g" libs/hbb_common/src/config.rs
+          grep -Fq "$fixture" libs/hbb_common/src/config.rs
+          sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib"]/g' Cargo.toml
+          grep -Fxq 'crate-type = ["cdylib"]' Cargo.toml
+          echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$RUNNER_TEMP/deskforge-cargo" >> "$GITHUB_ENV"
+          echo "SCCACHE_DIR=$RUNNER_TEMP/deskforge-sccache" >> "$GITHUB_ENV"
+      - name: Download pinned upstream sccache binary
+        if: inputs.phase != 'cold'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 --max-time 120 -o sccache.tar.gz \
+            https://github.com/mozilla/sccache/releases/download/v0.21.0/sccache-v0.21.0-x86_64-unknown-linux-musl.tar.gz
+          echo '178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80  sccache.tar.gz' | sha256sum -c
+          tar -xzf sccache.tar.gz
+          install -m755 sccache-v0.21.0-x86_64-unknown-linux-musl/sccache "$RUNNER_TEMP/sccache"
+          "$RUNNER_TEMP/sccache" --version
+          echo "RUSTC_WRAPPER=$RUNNER_TEMP/sccache" >> "$GITHUB_ENV"
+      - name: Restore exact experimental sccache archive
+        if: inputs.phase == 'warm' || inputs.phase == 'changed'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: deskforge-exp-sccache-${{ github.run_id }}-${{ github.run_attempt }}-linux
+          fail-on-cache-miss: true
+      - name: Fetch locked source dependencies
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+          echo "Cargo fetch seconds: $((SECONDS-start))"
+      - name: Compile real Linux Rust library
+        working-directory: source
+        shell: bash
+        env:
+          PHASE: ${{ inputs.phase }}
+        run: |
+          set -euo pipefail
+          test ! -e target/release
+          if [[ "$PHASE" != cold ]]; then
+            if [[ "$PHASE" != populate ]]; then export SCCACHE_LOCAL_RW_MODE=READ_ONLY; fi
+            "$RUSTC_WRAPPER" --start-server
+            "$RUSTC_WRAPPER" --zero-stats
+          fi
+          echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          rustc --version --verbose
+          start=$SECONDS
+          cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release
+          echo "Rust compile seconds: $((SECONDS-start))"
+          test -s target/release/liblibrustdesk.so
+          if [[ "$PHASE" != cold ]]; then
+            "$RUSTC_WRAPPER" --show-stats
+            "$RUSTC_WRAPPER" --show-stats --stats-format=json
+            "$RUSTC_WRAPPER" --stop-server
+            du -sk "$SCCACHE_DIR"
+          fi
+      - name: Save bounded synthetic compiler cache
+        if: inputs.phase == 'populate'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: deskforge-exp-sccache-${{ github.run_id }}-${{ github.run_attempt }}-linux

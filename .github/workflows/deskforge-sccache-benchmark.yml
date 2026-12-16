@@ -1,0 +1,83 @@
+name: TEMP Rust sccache benchmark
+on:
+  push:
+    branches: ['issue-32/sccache-benchmark']
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: b1af662d0b43fd238b9379dc3934642d0b970bea
+  SOURCE_VERSION: '1.5.5'
+
+jobs:
+  payload:
+    runs-on: ubuntu-24.04
+    outputs:
+      enc_payload: ${{ steps.payload.outputs.enc_payload }}
+    steps:
+      - name: Create public synthetic DFP1 payload
+        id: payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import hmac
+          import json
+          import os
+          import subprocess
+
+          # Public fixture, never a production key or client configuration.
+          key = b"deskforge-bridge-public-regression-fixture"
+          salt = os.urandom(16)
+          derived = hashlib.pbkdf2_hmac("sha256", key, salt, 100000, 80)
+          payload = json.dumps({
+              "source_sha": os.environ["SOURCE_SHA"],
+              "version": os.environ["SOURCE_VERSION"],
+              "workflow_sha": os.environ["GITHUB_SHA"],
+              "workflow_repo": os.environ["GITHUB_REPOSITORY"],
+          }).encode()
+          ciphertext = subprocess.check_output(
+              ["openssl", "enc", "-aes-256-cbc", "-K", derived[:32].hex(),
+               "-iv", derived[32:48].hex()], input=payload)
+          envelope = b"DFP1" + salt + ciphertext
+          encoded = base64.b64encode(envelope + hmac.new(derived[48:], envelope, hashlib.sha256).digest())
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("enc_payload=" + encoded.decode() + "\n")
+          PY
+
+  bridge:
+    needs: payload
+    uses: ./.github/workflows/bridge.yml
+    with:
+      enc_payload: ${{ needs.payload.outputs.enc_payload }}
+      workflow_sha: ${{ github.sha }}
+      use-cache: false
+    secrets:
+      WORKFLOW_PAYLOAD_KEY: deskforge-bridge-public-regression-fixture
+
+  cold:
+    needs: bridge
+    uses: ./.github/workflows/deskforge-sccache-trial.yml
+    with:
+      phase: cold
+
+  populate:
+    needs: bridge
+    uses: ./.github/workflows/deskforge-sccache-trial.yml
+    with:
+      phase: populate
+
+  warm:
+    needs: populate
+    uses: ./.github/workflows/deskforge-sccache-trial.yml
+    with:
+      phase: warm
+
+  changed:
+    needs: populate
+    uses: ./.github/workflows/deskforge-sccache-trial.yml
+    with:
+      phase: changed
