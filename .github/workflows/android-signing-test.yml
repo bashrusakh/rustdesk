@@ -1,0 +1,69 @@
+name: Android signing regression
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/rustqs-android.yml'
+      - '.github/workflows/android-signing-test.yml'
+      - '.github/scripts/sign-android-apk.sh'
+  push:
+    branches: ['rustqs/workflow-v*']
+    paths:
+      - '.github/workflows/rustqs-android.yml'
+      - '.github/workflows/android-signing-test.yml'
+      - '.github/scripts/sign-android-apk.sh'
+permissions:
+  contents: read
+jobs:
+  signing:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify actual APK signing with synthetic keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          helper="$PWD/.github/scripts/sign-android-apk.sh"
+          bash -n "$helper"
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          cd "$tmp"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          platform=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -n 1)
+          cat > AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.signingtest">
+            <uses-sdk android:minSdkVersion="22"/>
+            <application android:label="Signing test"/>
+          </manifest>
+          XML
+          echo "Build tools: $tools"
+          "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml -o unsigned.apk
+          "$tools/zipalign" -f 4 unsigned.apk aligned.apk
+          for alias in debug release; do
+            keytool -genkeypair -keystore "$alias.p12" -storetype PKCS12 -storepass test-only-password \
+              -keypass test-only-password -alias "$alias" -keyalg RSA -keysize 2048 -validity 365 \
+              -dname "CN=$alias test" >/dev/null 2>&1
+          done
+          "$tools/apksigner" sign --ks debug.p12 --ks-pass pass:test-only-password --out intermediate.apk aligned.apk
+          export ANDROID_SIGNING_KEYSTORE_B64="$(base64 -w0 release.p12)"
+          export ANDROID_SIGNING_STORE_PASSWORD=test-only-password
+          export ANDROID_SIGNING_KEY_ALIAS=release
+          export ANDROID_SIGNING_KEY_PASSWORD=test-only-password
+          bash "$helper" intermediate.apk release.apk
+          bash "$helper" intermediate.apk update.apk
+          signer() {
+            "$tools/apksigner" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u
+          }
+          expected=$(keytool -exportcert -keystore release.p12 -alias release -storepass test-only-password | sha256sum | cut -d' ' -f1)
+          test "$(signer release.apk)" = "$expected"
+          test "$(signer update.apk)" = "$expected"
+          test "$(signer intermediate.apk)" != "$expected"
+          if ANDROID_SIGNING_KEYSTORE_B64= bash "$helper" intermediate.apk missing.apk; then exit 1; fi
+          test ! -e missing.apk
+          if ANDROID_SIGNING_STORE_PASSWORD=incorrect bash "$helper" intermediate.apk bad-password.apk; then exit 1; fi
+          test ! -e bad-password.apk
+          if ANDROID_SIGNING_KEY_ALIAS=unknown bash "$helper" intermediate.apk bad-alias.apk; then exit 1; fi
+          test ! -e bad-alias.apk
+          if ANDROID_SIGNING_KEY_PASSWORD=incorrect bash "$helper" intermediate.apk bad-key-password.apk; then exit 1; fi
+          test ! -e bad-key-password.apk

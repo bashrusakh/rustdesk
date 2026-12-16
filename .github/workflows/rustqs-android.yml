@@ -30,6 +30,26 @@ on:
         type: string
         default: ''
 
+  workflow_call:
+    inputs:
+      enc_payload:
+        required: true
+        type: string
+      workflow_sha:
+        required: true
+        type: string
+    secrets:
+      WORKFLOW_PAYLOAD_KEY:
+        required: true
+      ANDROID_SIGNING_KEYSTORE_B64:
+        required: true
+      ANDROID_SIGNING_STORE_PASSWORD:
+        required: true
+      ANDROID_SIGNING_KEY_ALIAS:
+        required: true
+      ANDROID_SIGNING_KEY_PASSWORD:
+        required: true
+
 permissions:
   contents: read
 
@@ -46,7 +66,7 @@ jobs:
     uses: ./.github/workflows/bridge.yml
     with:
       enc_payload: ${{ inputs.enc_payload }}
-      workflow_sha: ${{ github.sha }}
+      workflow_sha: ${{ inputs.workflow_sha }}
       use-cache: false
     secrets: inherit
 
@@ -381,6 +401,10 @@ jobs:
           cp -- "$source_helper" "$helper_path"
           chmod 700 "$helper_path"
           printf 'MANIFEST_HELPER_PATH=%s\n' "$helper_path" >> "$GITHUB_ENV"
+          signing_helper="${RUNNER_TEMP}/deskforge-sign-android-apk.sh"
+          cp -- .github/scripts/sign-android-apk.sh "$signing_helper"
+          chmod 700 "$signing_helper"
+          printf 'ANDROID_SIGN_HELPER_PATH=%s\n' "$signing_helper" >> "$GITHUB_ENV"
 
       - name: Checkout source commit
         shell: bash
@@ -640,12 +664,13 @@ jobs:
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
         run: |
-          set -eu
+          set -euo pipefail
           APP="$RQS_APP_NAME"
           export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
           # Increase Gradle JVM memory for CI builds
           sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
-          # Use debug signing config (no release key in CI)
+          # Intermediate APK only; the operator key is used by the signing step.
+          grep -Eq 'signingConfig[[:space:]]+signingConfigs\.release' flutter/android/app/build.gradle
           sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
           # Ensure jniLibs are in place
           mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a
@@ -675,8 +700,20 @@ jobs:
                   raise SystemExit("FAIL: custom_.txt is not packaged in Flutter Android assets")
           PY
            fi
-           cp "$apk" "./output/${APP}.apk"
-           ls -lh ./output/
+           echo "Intermediate APK built; signing is required before publication."
+
+      - name: Sign and verify release APK
+        shell: bash
+        env:
+          ANDROID_SIGNING_KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_B64 }}
+          ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
+          ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
+          ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          bash "${ANDROID_SIGN_HELPER_PATH:?}" \
+            flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk \
+            "output/${RQS_APP_NAME}.apk"
 
       - name: Assert exact output and write artifact manifest
         shell: bash
