@@ -14,6 +14,7 @@ import zipfile
 PACKAGE = re.compile(r"([0-9a-f]{2})/([0-9a-f]{64})\.zip")
 MAX_BYTES = 512 * 1024**2
 MAX_PACKAGES = 256
+ATTESTATION_TIMEOUT = 120
 
 
 def package_name(name):
@@ -37,7 +38,7 @@ def verify_attestation(archive, repo, workflow, signer_sha, source_ref):
          "--signer-workflow", workflow, "--signer-digest", signer_sha,
          "--source-digest", signer_sha, "--source-ref", source_ref,
          "--deny-self-hosted-runners"],
-        check=True,
+        check=True, timeout=ATTESTATION_TIMEOUT,
     )
 
 
@@ -95,7 +96,7 @@ def main():
     try:
         restore(args.archive, args.destination, args.sha256, args.repo,
                 args.signer_workflow, args.signer_sha, args.source_ref)
-    except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, f"vcpkg bundle rejected: {exc}\n")
 
 

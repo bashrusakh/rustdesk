@@ -21,7 +21,7 @@ def create(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     package = io.BytesIO()
     with zipfile.ZipFile(package, "w") as archive:
-        archive.writestr("fixture.txt", f"{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}")
+        archive.writestr("fixture.txt", f"{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}:{path.name}")
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as archive:
         archive.writestr("aa/" + "a" * 64 + ".zip", package.getvalue())
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -64,7 +64,7 @@ def verify(path):
         restore(path, destination, expected, repo, workflow, sha, ref)
         package = destination / ("aa/" + "a" * 64 + ".zip")
         with zipfile.ZipFile(package) as archive:
-            assert archive.read("fixture.txt").decode() == f"{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}"
+            assert archive.read("fixture.txt").decode() == f"{os.environ['GITHUB_RUN_ID']}:{os.environ['GITHUB_RUN_ATTEMPT']}:{path.name}"
         print("PASS: full tagged-producer restore", flush=True)
     else:
         # A genuine branch attestation is not an approved production tag.
@@ -86,6 +86,29 @@ def verify(path):
              lambda: restore(path.parent / "missing.zip", rejected_destination, expected,
                              repo, workflow, sha, wrong_tag))
     assert not rejected_destination.exists()
+
+
+    # A second genuinely signed bundle from the same authorized signer is
+    # not interchangeable with the independently approved bundle.
+    alternate = path.parent / "alternate.zip"
+    alternate_digest = digest(alternate)
+    assert alternate_digest != expected
+    verify_attestation(alternate, repo, workflow, sha, ref)
+    rejected("different genuinely attested bundle against approved digest", ValueError,
+             lambda: verify_digest(alternate, expected))
+    rejected("old approved bundle against rotated digest", ValueError,
+             lambda: verify_digest(path, alternate_digest))
+
+    # A distinct reusable workflow in the same repository has its own real
+    # signing identity, even when the caller commit and source ref match.
+    other = path.parent / "other.zip"
+    other_workflow = repo + "/.github/workflows/vcpkg-attestation-other-signer.yml"
+    verify_attestation(other, repo, other_workflow, sha, ref)
+    verify_digest(other, digest(other))
+    rejected("genuinely attested bundle from different signer", subprocess.CalledProcessError,
+             lambda: verify_attestation(other, repo, workflow, sha, ref))
+    verify_attestation(other, repo, other_workflow, sha, ref)
+    print("PASS: alternate signer was independently verified, not missing provenance", flush=True)
 
     # Recheck the genuine evidence so API/network outages are not accepted
     # as a successful negative-test run.

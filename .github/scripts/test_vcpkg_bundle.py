@@ -1,4 +1,5 @@
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import stat
 import subprocess
@@ -89,6 +90,89 @@ class BundleTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call()
         verify.assert_not_called()
+
+    @patch("vcpkg_bundle.subprocess.run", side_effect=subprocess.TimeoutExpired("gh", 120))
+    def test_attestation_timeout_leaves_no_cache(self, verify):
+        self.write([(self.name, b"fixture")])
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.call()
+        self.assertFalse(self.destination.exists())
+
+    @patch("vcpkg_bundle.subprocess.run")
+    def test_archive_limits_and_compression(self, verify):
+        self.write([(self.name, b"fixture")])
+        with patch("vcpkg_bundle.MAX_BYTES", 1):
+            with self.assertRaises(ValueError):
+                self.call()
+        verify.assert_not_called()
+        self.write([(self.name, b"x"), ("bb/" + "b" * 64 + ".zip", b"y")])
+        with patch("vcpkg_bundle.MAX_PACKAGES", 1):
+            with self.assertRaises(ValueError):
+                self.call()
+        with zipfile.ZipFile(self.archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr(self.name, b"fixture")
+        with self.assertRaises(ValueError):
+            self.call()
+        self.assertFalse(self.destination.exists())
+
+    @patch("vcpkg_bundle.subprocess.run")
+    def test_reject_noncanonical_paths(self, verify):
+        for name in [
+            "/" + self.name, "C:/" + self.name, self.name.replace("/", "\\"),
+            "aa/../" + self.name, self.name.upper(), self.name + "/",
+        ]:
+            with self.subTest(name=name):
+                self.write([(name, b"fixture")])
+                with self.assertRaises(ValueError):
+                    self.call()
+                self.assertFalse(self.destination.exists())
+
+    @patch("vcpkg_bundle.subprocess.run")
+    def test_truncated_archive(self, verify):
+        self.write([(self.name, b"fixture")])
+        self.archive.write_bytes(self.archive.read_bytes()[:-10])
+        with self.assertRaises(zipfile.BadZipFile):
+            self.call()
+        self.assertFalse(self.destination.exists())
+
+    @patch("vcpkg_bundle.subprocess.run")
+    def test_bad_crc_after_first_package(self, verify):
+        second = "bb/" + "b" * 64 + ".zip"
+        self.write([(self.name, b"first valid fixture"), (second, b"second unique fixture")])
+        raw = self.archive.read_bytes()
+        self.assertEqual(raw.count(b"second unique fixture"), 1)
+        self.archive.write_bytes(raw.replace(b"second unique fixture", b"SECOND unique fixture"))
+        with self.assertRaises(zipfile.BadZipFile):
+            self.call()
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(set(self.root.iterdir()), {self.archive})
+
+    @patch("vcpkg_bundle.subprocess.run")
+    def test_interrupted_extraction_leaves_no_cache(self, verify):
+        self.write([(self.name, b"fixture")])
+        with patch("vcpkg_bundle.shutil.copyfileobj", side_effect=OSError("simulated disk failure")):
+            with self.assertRaises(OSError):
+                self.call()
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(set(self.root.iterdir()), {self.archive})
+
+    @patch("vcpkg_bundle.subprocess.run")
+    def test_parallel_independent_destinations(self, verify):
+        self.write([(self.name, b"fixture")])
+        expected = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        destinations = [self.root / "consumer-a", self.root / "consumer-b"]
+
+        def consume(destination):
+            restore(self.archive, destination, expected, "owner/repo",
+                    "owner/repo/.github/workflows/dependencies.yml",
+                    "b" * 40, "refs/tags/deps-v1")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(consume, destinations))
+        for destination in destinations:
+            self.assertEqual((destination / self.name).read_bytes(), b"fixture")
+        (destinations[0] / self.name).write_bytes(b"local change")
+        self.assertEqual((destinations[1] / self.name).read_bytes(), b"fixture")
 
 
 if __name__ == "__main__":

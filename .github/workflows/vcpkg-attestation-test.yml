@@ -23,19 +23,28 @@ jobs:
       - name: Create unique synthetic bundle
         id: fixture
         run: python3 .github/scripts/test_vcpkg_attestation.py create "${{ runner.temp }}/vcpkg-attestation-fixture/bundle.zip"
+      - name: Create second synthetic bundle from same signer
+        run: python3 .github/scripts/test_vcpkg_attestation.py create "${{ runner.temp }}/vcpkg-attestation-fixture/alternate.zip"
       - name: Issue real GitHub build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: ${{ runner.temp }}/vcpkg-attestation-fixture/bundle.zip
+          subject-path: ${{ runner.temp }}/vcpkg-attestation-fixture/*.zip
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: synthetic-vcpkg-attestation-fixture
-          path: ${{ runner.temp }}/vcpkg-attestation-fixture/bundle.zip
+          path: ${{ runner.temp }}/vcpkg-attestation-fixture/*.zip
           retention-days: 7
           if-no-files-found: error
 
+  other-signer:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/vcpkg-attestation-other-signer.yml
+
   verify:
-    needs: attest-fixture
+    needs: [attest-fixture, other-signer]
     permissions:
       contents: read
       attestations: read
@@ -52,6 +61,10 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: synthetic-vcpkg-attestation-fixture
+          path: ${{ runner.temp }}/vcpkg-attestation-fixture
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: synthetic-vcpkg-other-signer
           path: ${{ runner.temp }}/vcpkg-attestation-fixture
       - name: Verify genuine provenance and rejection cases
         env:
