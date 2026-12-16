@@ -64,22 +64,30 @@ jobs:
   verify:
     needs: bridge
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Require exactly one bridge artifact in this run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+            jq -e '.total_count == 1 and (.artifacts | length) == 1 and .artifacts[0].name == "bridge-artifact" and .artifacts[0].expired == false'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          path: artifacts
+          name: bridge-artifact
+          path: ${{ runner.temp }}/deskforge-bridge-artifact
       - name: Verify the single bridge artifact using the production verifier
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          artifacts=(artifacts/*)
-          test "${#artifacts[@]}" -eq 1
-          test "${artifacts[0]}" = artifacts/bridge-artifact
           python3 .github/scripts/write_artifact_manifest.py \
-            --verify-bridge --output artifacts/bridge-artifact \
+            --verify-bridge --output "$RUNNER_TEMP/deskforge-bridge-artifact" \
             --expected-source-sha "$SOURCE_SHA" --expected-version "$SOURCE_VERSION" \
             --workflow-sha "$GITHUB_SHA" --workflow-ref "$GITHUB_REF"
