@@ -39,6 +39,15 @@ jobs:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
 
+      - name: Maximize build space as in Linux producer
+        if: inputs.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h / /opt "$RUNNER_TEMP"
+          sudo rm -rf /opt/ghc /usr/local/lib/android /usr/share/dotnet
+          df -h / /opt "$RUNNER_TEMP"
+
       - name: Linux producer prerequisites
         if: inputs.platform == 'linux'
         run: |
