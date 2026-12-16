@@ -67,3 +67,53 @@ jobs:
           test ! -e bad-alias.apk
           if ANDROID_SIGNING_KEY_PASSWORD=incorrect bash "$helper" intermediate.apk bad-key-password.apk; then exit 1; fi
           test ! -e bad-key-password.apk
+
+      - name: Verify personalized Android application label
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          # Exercise the actual producer step rather than reimplementing its patch.
+          python3 - .github/workflows/rustqs-android.yml "$tmp/identity.sh" <<'PY'
+          import sys
+          import textwrap
+          from pathlib import Path
+          source = Path(sys.argv[1]).read_text()
+          step = source.split("      - name: 'Apply Android identity'\n", 1)[1]
+          step = step.split("        run: |\n", 1)[1].split("\n      # L2 payload:", 1)[0]
+          Path(sys.argv[2]).write_text(textwrap.dedent(step))
+          PY
+          bash -n "$tmp/identity.sh"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          platform=$(find "$ANDROID_HOME/platforms" -name android.jar | sort -V | tail -n 1)
+          for label in DeskForgeSmoke RustDesk; do
+            root="$tmp/$label"
+            main="$root/flutter/android/app/src/main"
+            mkdir -p "$main/res/values"
+            cat > "$root/flutter/android/app/build.gradle" <<'GRADLE'
+          android {
+              namespace "com.carriez.flutter_hbb"
+              defaultConfig { applicationId "com.carriez.flutter_hbb" }
+          }
+          GRADLE
+            cat > "$main/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.carriez.flutter_hbb">
+            <uses-sdk android:minSdkVersion="22"/>
+            <application android:label="RustDesk">
+              <service android:name=".InputService" android:label="RustDesk Input"/>
+            </application>
+          </manifest>
+          XML
+            cat > "$main/res/values/strings.xml" <<'XML'
+          <resources>
+            <string name="app_name">RustDesk</string>
+          </resources>
+          XML
+            (cd "$root"; RQS_ANDROID_APP_ID=com.example.deskforgesmoke RQS_APP_NAME="$label" bash "$tmp/identity.sh")
+            grep -Fq 'android:label="RustDesk Input"' "$main/AndroidManifest.xml"
+            "$tools/aapt2" compile --dir "$main/res" -o "$root/resources.zip"
+            "$tools/aapt2" link -I "$platform" --manifest "$main/AndroidManifest.xml" -o "$root/app.apk" "$root/resources.zip"
+            "$tools/aapt" dump badging "$root/app.apk" > "$root/badging.txt"
+            grep -Fx "application-label:'$label'" "$root/badging.txt"
+          done

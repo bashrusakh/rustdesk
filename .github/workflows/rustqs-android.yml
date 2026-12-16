@@ -527,16 +527,29 @@ jobs:
           marker = 'package="com.carriez.flutter_hbb"'
           if manifest_text.count(marker) != 1:
               raise SystemExit("Android manifest package marker is missing or ambiguous")
+          # The upstream application label is a literal, not the app_name resource.
+          # Keep the namespace and service labels intact.
+          import xml.etree.ElementTree as ET
+          application = ET.fromstring(manifest_text).find("application")
+          label_attr = "{http://schemas.android.com/apk/res/android}label"
+          if application is None or application.get(label_attr) not in ("RustDesk", "@string/app_name"):
+              raise SystemExit("Android application label marker is missing or unexpected")
+          if application.get(label_attr) == "RustDesk":
+              label_marker = 'android:label="RustDesk"'
+              if manifest_text.count(label_marker) != 1:
+                  raise SystemExit("Android application label marker is ambiguous")
+              manifest_text = manifest_text.replace(label_marker, 'android:label="@string/app_name"', 1)
+              manifest.write_text(manifest_text)
 
           strings = Path("flutter/android/app/src/main/res/values/strings.xml")
           strings_text = strings.read_text()
-          replaced = re.sub(
+          replaced, count = re.subn(
               r'(<string name="app_name">).*?(</string>)',
               lambda match: f"{match.group(1)}{app_label}{match.group(2)}",
               strings_text,
               count=1,
           )
-          if replaced == strings_text:
+          if count != 1:
               raise SystemExit("Android app_name resource marker is missing")
           strings.write_text(replaced)
           PY
