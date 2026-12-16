@@ -66,7 +66,10 @@ def restore(archive, destination, expected, repo, workflow, signer_sha, source_r
             raise ValueError("unpacked bundle exceeds size limit")
         for entry in entries:
             mode = entry.external_attr >> 16
-            if (not package_name(entry.filename)
+            # ZipInfo.filename may normalize Windows separators or truncate NUL.
+            # Require the original archive name itself to be canonical.
+            if (entry.orig_filename != entry.filename
+                    or not package_name(entry.orig_filename)
                     or stat.S_IFMT(mode) not in (0, stat.S_IFREG)
                     or entry.flag_bits & 1
                     or entry.compress_type != zipfile.ZIP_STORED

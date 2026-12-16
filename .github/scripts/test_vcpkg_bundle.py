@@ -120,10 +120,21 @@ class BundleTest(unittest.TestCase):
         for name in [
             "/" + self.name, "C:/" + self.name, self.name.replace("/", "\\"),
             "aa/../" + self.name, self.name.upper(), self.name + "/",
+            self.name + "\x00suffix",
         ]:
             with self.subTest(name=name):
-                self.write([(name, b"fixture")])
-                with self.assertRaises(ValueError):
+                # Write exact wire names in both ZIP headers. Python's writer
+                # normalizes backslashes on Windows and truncates NUL names.
+                # A same-length ASCII placeholder preserves all ZIP offsets.
+                wire_name = name.encode("ascii")
+                placeholder = b"q" * len(wire_name)
+                self.write([(placeholder.decode("ascii"), b"fixture")])
+                raw = self.archive.read_bytes()
+                self.assertEqual(raw.count(placeholder), 2)
+                self.archive.write_bytes(raw.replace(placeholder, wire_name))
+                with zipfile.ZipFile(self.archive) as bundle:
+                    self.assertEqual(bundle.infolist()[0].orig_filename, name)
+                with self.assertRaisesRegex(ValueError, "invalid package archive entry"):
                     self.call()
                 self.assertFalse(self.destination.exists())
 
