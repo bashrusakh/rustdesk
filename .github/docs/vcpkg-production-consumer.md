@@ -1,0 +1,16 @@
+# Production dependency consumer
+
+Keep one reviewed policy in the existing signed client workflow. No separate policy branch, runtime catalog, generation counter, lifecycle manager, or dependency fingerprint. Each platform/vcpkg pin selects at most one independently approved bundle. The authenticated source checkout is unchanged; application-only commits and modified ports can reuse compatible packages. vcpkg itself computes the package ABI and builds misses from source.
+
+The policy is empty until a tagged producer and its bundles are reviewed. Missing, rejected, expired or unavailable cache means a clean build. Only approved native archives are restored into a unique runner-temp directory; use read-only files backend, never write back. No shared vcpkg bootstrap, Rust target, Flutter/pub or NDK Actions cache for published builds.
+
+## Refresh (only when justified by actual ABI misses or dependency/toolchain updates)
+
+1. Review the dependency producer source/vcpkg/toolchain pins. Create a new protected `vcpkg-deps-*` tag on the reviewed workflow commit. Existing client tags are never moved. Run the existing producer to build and attest all three candidates.
+2. The tag-only publication job verifies exact provenance on all three files and creates a separate release (not latest). It does not approve any digest for production. A branch run only produces temporary artifacts. Release immutability is optional defense in depth, not the authority.
+3. Review the producer inputs and the generated policy records from the publishing job summary. Copy the three records to `.github/vcpkg-approved-bundles.json` in the normal client workflow update PR. Fields: platform, vcpkg_sha, producer_sha, producer_ref, release_id, asset_id, sha256. No routine manual download, upload, hashing or extra approval PR. Update the policy only when refreshing bundles; ordinary source updates do not need a refresh.
+4. Test the actual approved-tag consumer before rollout; issue a new signed client workflow tag through the existing process. Keep the current and previous usable release for rollback; remove unreferenced old releases deliberately after checking supported workflow tags. Do not silently rotate or overwrite releases. If a bundle must be revoked, delete/disable its availability or roll clients to an updated signed policy; an immutable old client tag still authorizes its pinned digest while that asset is accessible. For emergency rollback use a known-safe workflow tag, not a revoked one.
+
+Consumer checks the exact published release ID/tag, unique asset name/ID/size/digest and independently verifies its private snapshot against the policy digest and exact repository/signer SHA/source SHA (producer workflow commit)/tag/hosted runner attestation. Release metadata alone is never authorization. Different application source SHA is intentionally allowed; the producer source remains pinned and reviewed in its attested workflow, and ABI compatibility is checked by vcpkg. No customer data can select policy. No changes to client production tags during development.
+
+Full approved-tag positive restore, real client dispatch, cross-customer isolation and applicable S01–S16 gates remain mandatory before rollout. Temporary benchmark evidence does not substitute for production acceptance.

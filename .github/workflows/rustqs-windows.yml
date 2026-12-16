@@ -37,7 +37,7 @@ env:
   LLVM_VERSION: "15.0.6"
   FLUTTER_VERSION: "3.24.5"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
-  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  VCPKG_BINARY_SOURCES: "clear"
 
 jobs:
   verify_workflow_identity:
@@ -1979,6 +1979,9 @@ jobs:
       privacy-image-artifact: ${{ needs.prepare_branding_assets.outputs.privacy_image_artifact }}
 
   build:
+    permissions:
+      contents: read
+      attestations: read
     needs: [verify_workflow_identity, bridge, topmost, prepare_branding_assets]
     runs-on: windows-2022
     steps:
@@ -2406,6 +2409,14 @@ jobs:
           printf 'PORTABLE_REQUIREMENTS_PATH=%s\n' "$requirements_path" >> "$GITHUB_ENV"
           printf 'PORTABLE_GENERATE_PATH=%s\n' "$generate_path" >> "$GITHUB_ENV"
           printf 'PORTABLE_BUILD_RS_PATH=%s\n' "$build_rs_path" >> "$GITHUB_ENV"
+
+      - name: Preserve workflow-owned vcpkg consumer and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-policy"
+          mkdir "$dir"
+          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py .github/vcpkg-approved-bundles.json "$dir/"
 
       - name: Checkout source commit
         shell: bash
@@ -2889,6 +2900,7 @@ jobs:
       - name: Install LLVM and Clang
         uses: KyleMayes/install-llvm-action@1a3da29f56261a1e1f937ec88f0856a9b8321d7e # v1
         with:
+          cached: false
           version: ${{ env.LLVM_VERSION }}
 
       - name: Ensure unzip is available for Flutter
@@ -2902,6 +2914,8 @@ jobs:
       - name: Install flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
+          cache: false
+          pub-cache: false
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
@@ -2999,16 +3013,26 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: "rustfmt"
 
-      - uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
-        with:
-          prefix-key: windows-2022
-
-      - name: Setup vcpkg with Github Actions binary cache
+      - name: Setup pinned vcpkg without shared caches
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
         with:
-          vcpkgDirectory: C:\vcpkg
+          vcpkgDirectory: C:\deskforge-vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: false
+          doNotCache: true
+
+      - name: Select and verify approved vcpkg bundle (cold fallback)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$(cygpath -m "$VCPKG_ROOT" 2>/dev/null || echo "$VCPKG_ROOT")"
+          temp="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
+          test "$(git -C "$root" rev-parse HEAD)" = "$VCPKG_COMMIT_ID"
+          test ! -e "$root/installed/vcpkg/status"
+          python3 "$temp/deskforge-vcpkg-policy/consume_vcpkg_bundle.py" \
+            --platform windows \
+            --vcpkg-sha "$VCPKG_COMMIT_ID" --runner-temp "$temp"
 
       - name: Install vcpkg dependencies
         env:

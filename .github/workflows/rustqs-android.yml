@@ -59,7 +59,7 @@ env:
   CARGO_NDK_VERSION: "3.1.2"
   NDK_VERSION: "r28c"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
-  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  VCPKG_BINARY_SOURCES: "clear"
 
 jobs:
   bridge:
@@ -71,6 +71,9 @@ jobs:
     secrets: inherit
 
   build:
+    permissions:
+      contents: read
+      attestations: read
     needs: [bridge]
     runs-on: ubuntu-24.04
     steps:
@@ -425,6 +428,14 @@ jobs:
           chmod 700 "$signing_helper"
           printf 'ANDROID_SIGN_HELPER_PATH=%s\n' "$signing_helper" >> "$GITHUB_ENV"
 
+      - name: Preserve workflow-owned vcpkg consumer and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-policy"
+          mkdir "$dir"
+          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py .github/vcpkg-approved-bundles.json "$dir/"
+
       - name: Checkout source commit
         shell: bash
         run: |
@@ -595,6 +606,8 @@ jobs:
       - name: Install flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
+          cache: false
+          pub-cache: false
           channel: "stable"
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
@@ -603,6 +616,7 @@ jobs:
         uses: nttld/setup-ndk@aacaf74664d0f8e1b070a865acb47ee25007386d # v1.6.0
         with:
           ndk-version: ${{ env.NDK_VERSION }}
+          local-cache: false
           add-to-path: true
 
       - name: Install Rust toolchain
@@ -611,10 +625,6 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           targets: aarch64-linux-android
           components: "rustfmt"
-
-      - uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
-        with:
-          prefix-key: android-arm64
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -650,12 +660,26 @@ jobs:
             test -f "$file" || { echo "::error::restored bridge file is missing from source path: $file"; exit 1; }
           done
 
-      - name: Setup vcpkg with Github Actions binary cache
+      - name: Setup pinned vcpkg without shared caches
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11.6
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: false
+          doNotCache: true
+
+      - name: Select and verify approved vcpkg bundle (cold fallback)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$(cygpath -m "$VCPKG_ROOT" 2>/dev/null || echo "$VCPKG_ROOT")"
+          temp="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
+          test "$(git -C "$root" rev-parse HEAD)" = "$VCPKG_COMMIT_ID"
+          test ! -e "$root/installed/vcpkg/status"
+          python3 "$temp/deskforge-vcpkg-policy/consume_vcpkg_bundle.py" \
+            --platform android \
+            --vcpkg-sha "$VCPKG_COMMIT_ID" --runner-temp "$temp"
 
       - name: Install vcpkg dependencies (opus, vpx, ffmpeg, etc.) for Android arm64
         env:
