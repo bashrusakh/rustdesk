@@ -30,6 +30,7 @@ jobs:
           echo "Temporary tag: $tag" >> "$GITHUB_STEP_SUMMARY"
 
   producer:
+    needs: payload
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && startsWith(github.ref_name, 'cache-client-e2e-')
     permissions:
       contents: write
@@ -81,6 +82,7 @@ jobs:
             for _, platform := range []string{"windows","linux","android"} {
               app := map[string]string{"windows":"DeskForgeCacheWin","linux":"DeskForgeCacheLinux","android":"DeskForgeCacheAndroid"}[platform]
               input := fmt.Sprintf("{\"server_ip\":\"%s.cache-test.invalid\",\"key\":\"5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=\",\"enable_audio\":false",platform)
+              if platform == "windows" { input += ",\"api_server\":\"https://api.cache-test.invalid\",\"relay_server\":\"relay.cache-test.invalid:21117\"" }
               if platform == "android" { input += ",\"android_app_id\":\"com.example.deskforgecache\"" }
               input += "}"
               if err := service.ValidateCustomBuildInput(platform, input, app, version); err != nil { panic(err) }
