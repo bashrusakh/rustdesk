@@ -68,6 +68,7 @@ jobs:
       enc_payload: ${{ inputs.enc_payload }}
       workflow_sha: ${{ inputs.workflow_sha }}
       use-cache: false
+      artifact-name: bridge-artifact-android
     secrets: inherit
 
   build:
@@ -629,7 +630,7 @@ jobs:
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: bridge-artifact
+          name: bridge-artifact-android
           path: ${{ runner.temp }}/deskforge-bridge-artifact
 
       - name: Verify and restore bridge files
@@ -681,6 +682,16 @@ jobs:
             --platform android \
             --vcpkg-sha "$VCPKG_COMMIT_ID" --runner-temp "$temp"
 
+      - name: TEMP acceptance — require verified warm cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$VCPKG_BINARY_SOURCES" in
+            clear\;files,*\,read) ;;
+            *) echo "::error::actual client did not restore the verified cache"; exit 1 ;;
+          esac
+          echo "PASS: actual client workflow selected verified read-only cache"
+
       - name: Install vcpkg dependencies (opus, vpx, ffmpeg, etc.) for Android arm64
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -688,6 +699,21 @@ jobs:
           VCPKG_ROOT: /opt/artifacts/vcpkg
         run: |
           ./flutter/build_android_deps.sh arm64-v8a
+
+      - name: TEMP acceptance — verify installed native ABI set
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(cygpath -m "$VCPKG_ROOT" 2>/dev/null || echo "$VCPKG_ROOT")"
+          python3 - "$root/installed/vcpkg/status" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          cache = Path(os.environ["VCPKG_BINARY_SOURCES"].split(",")[1])
+          cached = {p.stem for p in cache.rglob("*.zip")}
+          installed = set(re.findall(r"^Abi: ([0-9a-f]{64})$", Path(sys.argv[1]).read_text(), re.MULTILINE))
+          assert cached and installed == cached, f"cache ABI mismatch: {len(cached)} cached, {len(installed)} installed"
+          print(f"PASS: actual client installed exact cached ABI set: {len(installed)}")
+          PY
 
       - name: Build rustdesk native lib (via ndk_arm64.sh)
         env:

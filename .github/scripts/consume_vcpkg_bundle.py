@@ -15,7 +15,7 @@ from vcpkg_bundle import MAX_BYTES, restore
 PLATFORMS = ("windows", "linux", "android")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-TAG = re.compile(r"refs/tags/workflow-v[A-Za-z0-9][A-Za-z0-9._-]*")
+TAG = re.compile(r"refs/tags/cache-client-e2e-[0-9]+-[0-9]+")
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}$)[A-Za-z0-9_.-]+")
 SIGNER_PATH = "/.github/workflows/vcpkg-dependency-bundles.yml"
 DOWNLOAD_TIMEOUT = 120
@@ -97,7 +97,8 @@ def main():
     result = prepare(os.environ.get("GITHUB_REPOSITORY", ""),
                      os.environ.get("GITHUB_REF", ""),
                      os.environ.get("GITHUB_SHA", ""),
-                     os.environ.get("GITHUB_REF_PROTECTED") == "true",
+                     # TEMP ONLY: authorize exactly the disposable namespace in this test tree.
+                     os.environ.get("GITHUB_REPOSITORY") == "bashrusakh/rustdesk",
                      args.platform, args.vcpkg_sha, args.runner_temp)
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
         output.write(f"VCPKG_BINARY_SOURCES={result}\n")

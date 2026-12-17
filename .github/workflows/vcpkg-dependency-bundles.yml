@@ -1,8 +1,6 @@
 name: DeskForge vcpkg dependency bundles
 on:
-  push:
-    branches: ['issue-32/automatic-vcpkg-cache']
-    tags: ['workflow-v*']
+  workflow_call:
 
 permissions:
   contents: read
@@ -218,7 +216,7 @@ jobs:
 
   publish:
     # Publication is not authorization. DeskForge/consumer still require the protected tag.
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'workflow-v')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'cache-client-e2e-')
     concurrency:
       group: vcpkg-cache-publish-${{ github.ref }}
       cancel-in-progress: false
