@@ -141,7 +141,6 @@ jobs:
           tar -xzf sccache.tar.gz
           install -m755 sccache-v0.21.0-x86_64-unknown-linux-musl/sccache "$RUNNER_TEMP/sccache"
           "$RUNNER_TEMP/sccache" --version
-          echo "RUSTC_WRAPPER=$RUNNER_TEMP/sccache" >> "$GITHUB_ENV"
       - name: Restore exact experimental sccache archive
         if: inputs.phase == 'warm' || inputs.phase == 'changed'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -167,6 +166,7 @@ jobs:
           test ! -e target/release
           if [[ "$PHASE" != cold ]]; then
             if [[ "$PHASE" != populate ]]; then export SCCACHE_LOCAL_RW_MODE=READ_ONLY; fi
+            export RUSTC_WRAPPER="$RUNNER_TEMP/sccache"
             "$RUSTC_WRAPPER" --start-server
             "$RUSTC_WRAPPER" --zero-stats
           fi
