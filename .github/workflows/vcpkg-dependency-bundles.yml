@@ -217,7 +217,11 @@ jobs:
           retention-days: 30
 
   publish:
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'workflow-v') && github.ref_protected
+    # Publication is not authorization. DeskForge/consumer still require the protected tag.
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'workflow-v')
+    concurrency:
+      group: vcpkg-cache-publish-${{ github.ref }}
+      cancel-in-progress: false
     needs: attest
     runs-on: ubuntu-24.04
     permissions:
@@ -225,6 +229,10 @@ jobs:
       actions: read
       attestations: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           pattern: candidate-vcpkg-*
@@ -234,22 +242,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/release-bundles"
-          for platform in windows linux android; do
-            file="bundle-$platform.zip"
-            test -s "$file"
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/vcpkg-dependency-bundles.yml" \
-              --signer-digest "$GITHUB_SHA" --source-digest "$GITHUB_SHA" \
-              --source-ref "$GITHUB_REF" --deny-self-hosted-runners
-          done
-          # Never replace assets in an existing release. A failed publication
-          # can be inspected as a draft; do not silently overwrite it on rerun.
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft --latest=false --title "vcpkg dependencies $GITHUB_REF_NAME" \
-            --notes "Native dependency cache for this reviewed workflow tag." \
-            bundle-windows.zip bundle-linux.zip bundle-android.zip
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
-          echo "Dependency cache published for $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/scripts/publish_vcpkg_bundle.py "$RUNNER_TEMP/release-bundles"
