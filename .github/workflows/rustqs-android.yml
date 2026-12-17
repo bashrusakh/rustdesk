@@ -677,7 +677,7 @@ jobs:
           temp="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
           test "$(git -C "$root" rev-parse HEAD)" = "$VCPKG_COMMIT_ID"
           test ! -e "$root/installed/vcpkg/status"
-          python3 "$temp/deskforge-vcpkg-policy/consume_vcpkg_bundle.py" \
+          python3 "$temp/deskforge-vcpkg-consumer/consume_vcpkg_bundle.py" \
             --platform android \
             --vcpkg-sha "$VCPKG_COMMIT_ID" --runner-temp "$temp"
 
