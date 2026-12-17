@@ -53,6 +53,15 @@ def verify(path):
     verify_attestation(path, repo, workflow, sha, ref)
     print("PASS: genuine attestation with exact repository/workflow/SHA/ref", flush=True)
 
+    # Exact signed name binds a valid digest to its intended platform/pin.
+    verify_attestation(path, repo, workflow, sha, ref, path.name, expected)
+    print("PASS: exact signed subject name and digest", flush=True)
+    rejected("genuine attestation with wrong signed subject", ValueError,
+             lambda: verify_attestation(path, repo, workflow, sha, ref, "wrong-platform.zip", expected))
+    rejected("genuine attestation with wrong signed digest", ValueError,
+             lambda: verify_attestation(path, repo, workflow, sha, ref, path.name, "0" * 64))
+
+
     rejected("different signer workflow", subprocess.CalledProcessError,
              lambda: verify_attestation(path, repo, repo + "/.github/workflows/unapproved.yml", sha, ref))
     rejected("different signer/source SHA", subprocess.CalledProcessError,

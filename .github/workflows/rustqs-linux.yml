@@ -361,13 +361,13 @@ jobs:
           chmod 700 "$patcher_path"
           printf 'LINUX_CUSTOM_TXT_PATCHER=%s\n' "$patcher_path" >> "$GITHUB_ENV"
 
-      - name: Preserve workflow-owned vcpkg consumer and policy
+      - name: Preserve workflow-owned vcpkg consumer
         shell: bash
         run: |
           set -euo pipefail
-          dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-policy"
+          dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-consumer"
           mkdir "$dir"
-          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py .github/vcpkg-approved-bundles.json "$dir/"
+          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py "$dir/"
 
       - name: Checkout source commit
         shell: bash
@@ -511,6 +511,7 @@ jobs:
             libpam0g-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libunwind-dev libclang-dev llvm-dev \
             build-essential cmake ninja-build pkg-config \
+            meson libdrm-dev libegl-dev libgles2-mesa-dev \
             libssl-dev libayatana-appindicator3-dev wget
 
       - name: Install Rust toolchain
@@ -555,7 +556,7 @@ jobs:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
           doNotCache: true
 
-      - name: Select and verify approved vcpkg bundle (cold fallback)
+      - name: Restore workflow-attested vcpkg cache (cold fallback)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -565,7 +566,7 @@ jobs:
           temp="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
           test "$(git -C "$root" rev-parse HEAD)" = "$VCPKG_COMMIT_ID"
           test ! -e "$root/installed/vcpkg/status"
-          python3 "$temp/deskforge-vcpkg-policy/consume_vcpkg_bundle.py" \
+          python3 "$temp/deskforge-vcpkg-consumer/consume_vcpkg_bundle.py" \
             --platform linux \
             --vcpkg-sha "$VCPKG_COMMIT_ID" --runner-temp "$temp"
 
@@ -603,9 +604,8 @@ jobs:
           cd $(dirname $(dirname $(which flutter)))
           git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
 
-      # Historical two-stage build shape: first cargo lib with the required features,
-      # then build.py for the Flutter UI and packages. The former upstream workflow
-      # reference is not the active workflow source.
+      # Let the source build.py select cargo features and package the same binary.
+      # In particular, newer Linux sources enable DRM and DRM wake together.
       - name: Build rustdesk (Flutter Linux)
         run: |
           set -euo pipefail
@@ -615,8 +615,7 @@ jobs:
           if [ -n "${RQS_CUSTOM_TXT_FILE:-}" ]; then
             test -f "$RQS_CUSTOM_TXT_FILE" || { echo "FAIL: private custom_.txt source is missing before Debian packaging"; exit 1; }
           fi
-          cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release
-          python3 ./build.py --flutter --skip-cargo
+          python3 ./build.py --flutter --hwcodec --unix-file-copy-paste
 
       - name: Install rpm
         run: |
