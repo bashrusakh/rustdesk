@@ -428,13 +428,13 @@ jobs:
           chmod 700 "$signing_helper"
           printf 'ANDROID_SIGN_HELPER_PATH=%s\n' "$signing_helper" >> "$GITHUB_ENV"
 
-      - name: Preserve workflow-owned vcpkg consumer and policy
+      - name: Preserve workflow-owned vcpkg consumer
         shell: bash
         run: |
           set -euo pipefail
-          dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-policy"
+          dir="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/deskforge-vcpkg-consumer"
           mkdir "$dir"
-          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py .github/vcpkg-approved-bundles.json "$dir/"
+          cp -- .github/scripts/vcpkg_bundle.py .github/scripts/consume_vcpkg_bundle.py "$dir/"
 
       - name: Checkout source commit
         shell: bash
@@ -667,7 +667,7 @@ jobs:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
           doNotCache: true
 
-      - name: Select and verify approved vcpkg bundle (cold fallback)
+      - name: Restore workflow-attested vcpkg cache (cold fallback)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

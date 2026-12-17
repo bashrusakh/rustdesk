@@ -1,7 +1,7 @@
 name: vcpkg real attestation regression
 on:
   push:
-    branches: ['issue-32/vcpkg-bundle-verification']
+    branches: ['issue-32/vcpkg-bundle-verification', 'issue-32/automatic-vcpkg-cache']
     tags: ['vcpkg-bundle-test-*']
 
 permissions:

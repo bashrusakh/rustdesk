@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
@@ -31,20 +32,40 @@ def verify_digest(archive, expected):
         raise ValueError("bundle digest mismatch")
 
 
-def verify_attestation(archive, repo, workflow, signer_sha, source_ref):
-    """Verify signed provenance for the exact expected workflow and ref."""
-    subprocess.run(
-        ["gh", "attestation", "verify", str(archive), "--repo", repo,
-         "--signer-workflow", workflow, "--signer-digest", signer_sha,
-         "--source-digest", signer_sha, "--source-ref", source_ref,
-         "--deny-self-hosted-runners"],
-        check=True, timeout=ATTESTATION_TIMEOUT,
-    )
+def verify_attestation(archive, repo, workflow, signer_sha, source_ref, subject=None, digest=None):
+    """Verify provenance and optionally the signed subject name and digest."""
+    args = ["gh", "attestation", "verify", str(archive), "--repo", repo,
+            "--signer-workflow", workflow, "--signer-digest", signer_sha,
+            "--source-digest", signer_sha, "--source-ref", source_ref,
+            "--deny-self-hosted-runners"]
+    if subject is None:
+        subprocess.run(args, check=True, timeout=ATTESTATION_TIMEOUT)
+        return
+    result = subprocess.run(args + ["--format", "json"], check=True,
+                            timeout=ATTESTATION_TIMEOUT, stdout=subprocess.PIPE, text=True)
+    records = json.loads(result.stdout)
+    if not isinstance(records, list):
+        raise ValueError("invalid verified attestation result")
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        verification = record.get("verificationResult")
+        if not isinstance(verification, dict):
+            continue
+        statement = verification.get("statement")
+        if not isinstance(statement, dict) or not isinstance(statement.get("subject"), list):
+            continue
+        if any(isinstance(item, dict) and item.get("name") == subject
+               and isinstance(item.get("digest"), dict) and item["digest"].get("sha256") == digest
+               for item in statement["subject"]):
+            return
+    raise ValueError("attested subject does not match platform and vcpkg pin")
 
 
-def restore(archive, destination, expected, repo, workflow, signer_sha, source_ref):
-    # All policy values must come from reviewed workflow-owned configuration,
-    # never from the archive, its download response, or a customer payload.
+def restore(archive, destination, expected, repo, workflow, signer_sha, source_ref, subject=None):
+    # Signer identity and any expected subject must come from the trusted
+    # caller. expected may be transport metadata only when a signed subject
+    # is also required; the attestation independently authenticates its digest.
     if not re.fullmatch(r"[0-9a-f]{40}", signer_sha):
         raise ValueError("invalid approved producer SHA")
     if not source_ref.startswith("refs/tags/"):
@@ -64,7 +85,10 @@ def restore(archive, destination, expected, repo, workflow, signer_sha, source_r
                     raise ValueError("bundle exceeds size limit")
                 output.write(chunk)
         verify_digest(snapshot, expected)
-        verify_attestation(snapshot, repo, workflow, signer_sha, source_ref)
+        if subject is None:
+            verify_attestation(snapshot, repo, workflow, signer_sha, source_ref)
+        else:
+            verify_attestation(snapshot, repo, workflow, signer_sha, source_ref, subject, expected)
         staging = Path(tmp) / "packages"
         staging.mkdir()
         extract_verified(snapshot, staging)

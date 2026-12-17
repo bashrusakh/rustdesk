@@ -1,14 +1,14 @@
 name: DeskForge vcpkg dependency bundles
 on:
   push:
-    branches: ['issue-32/vcpkg-dependency-producer']
-    tags: ['vcpkg-deps-*']
+    branches: ['issue-32/automatic-vcpkg-cache']
+    tags: ['workflow-v*']
 
 permissions:
   contents: read
 
 env:
-  SOURCE_SHA: b1af662d0b43fd238b9379dc3934642d0b970bea
+  SOURCE_SHA: ${{ github.sha }}
   VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
   VCPKG_BINARY_SOURCES: clear
 
@@ -23,13 +23,7 @@ jobs:
     env:
       VCPKG_ROOT: ${{ matrix.platform == 'windows' && 'C:\deskforge-vcpkg' || '/opt/artifacts/vcpkg' }}
     steps:
-      - name: Checkout workflow-owned helpers
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          path: workflow
-      - name: Checkout pinned dependency source
+      - name: Checkout reviewed workflow dependency source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.SOURCE_SHA }}
@@ -175,7 +169,7 @@ jobs:
           esac
           test -s "$root/installed/vcpkg/status"
           echo "Dependency build seconds: $((SECONDS-start))"
-          python3 ../workflow/.github/scripts/pack_vcpkg_bundle.py "$cache" "$temp/bundle-$PLATFORM.zip"
+          python3 .github/scripts/pack_vcpkg_bundle.py "$cache" "$temp/bundle-$PLATFORM.zip"
           grep -E '^(Package|Architecture|Version|Abi):' "$root/installed/vcpkg/status" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload candidate bundle
@@ -207,6 +201,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/candidate/bundle-${{ matrix.platform }}.zip
+          subject-name: bundle-${{ matrix.platform }}-${{ env.VCPKG_COMMIT_ID }}.zip
       - name: Record candidate digest (not production authorization)
         shell: bash
         run: |
@@ -222,7 +217,7 @@ jobs:
           retention-days: 30
 
   publish:
-    if: github.repository == 'bashrusakh/rustdesk' && github.ref_type == 'tag' && startsWith(github.ref_name, 'vcpkg-deps-') && github.ref_protected
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'workflow-v') && github.ref_protected
     needs: attest
     runs-on: ubuntu-24.04
     permissions:
@@ -254,28 +249,7 @@ jobs:
           # can be inspected as a draft; do not silently overwrite it on rerun.
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --draft --latest=false --title "vcpkg dependencies $GITHUB_REF_NAME" \
-            --notes "Native dependency bundles; publication is not production approval." \
+            --notes "Native dependency cache for this reviewed workflow tag." \
             bundle-windows.zip bundle-linux.zip bundle-android.zip
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > release.json
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import hashlib, json, os
-          from pathlib import Path
-          release = json.loads(Path("release.json").read_text())
-          assert release["tag_name"] == os.environ["GITHUB_REF_NAME"] and not release["draft"]
-          records = []
-          for platform in ("windows", "linux", "android"):
-              name = f"bundle-{platform}.zip"
-              assets = [a for a in release["assets"] if a["name"] == name]
-              assert len(assets) == 1
-              with open(name, "rb") as stream:
-                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
-              assert assets[0]["digest"] == "sha256:" + digest
-              records.append(dict(platform=platform, vcpkg_sha=os.environ["VCPKG_COMMIT_ID"],
-                                  producer_sha=os.environ["GITHUB_SHA"], producer_ref=os.environ["GITHUB_REF"],
-                                  release_id=release["id"], asset_id=assets[0]["id"], sha256=digest))
-          print("Proposed policy (review required):")
-          print("\x60\x60\x60json")
-          print(json.dumps({"version": 1, "bundles": records}, indent=2))
-          print("\x60\x60\x60")
-          PY
+          echo "Dependency cache published for $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
