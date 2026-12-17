@@ -1,0 +1,3 @@
+# TEMP — do not merge
+
+Isolated real GitHub release/attestation test on a unique `cache-e2e-*` tag. The default-branch legacy workflow path is used solely to dispatch the tagged test; its production/default branch version is unchanged. The test reuses the actual #43 publisher, producer and restore/download helpers, with a test-only publish gate. The production consumer rejects the unprotected test tag; test verifies exact tag provenance and signed subject then restores native ABI packages on fresh Windows/Linux/Android runners. Repeat publication must keep asset IDs/digests, all packages must be restored with zero rebuilds. Deletes only the disposable release/tag after testing. No secrets, no production tags or rulesets changed. Never merge this branch.

@@ -1,8 +1,6 @@
-name: DeskForge vcpkg dependency bundles
+name: TEMP native cache release acceptance
 on:
-  push:
-    branches: ['issue-32/automatic-vcpkg-cache']
-    tags: ['workflow-v*']
+  workflow_call:
 
 permissions:
   contents: read
@@ -218,7 +216,7 @@ jobs:
 
   publish:
     # Publication is not authorization. DeskForge/consumer still require the protected tag.
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'workflow-v')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'cache-e2e-')
     concurrency:
       group: vcpkg-cache-publish-${{ github.ref }}
       cancel-in-progress: false
@@ -243,3 +241,183 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: python3 .github/scripts/publish_vcpkg_bundle.py "$RUNNER_TEMP/release-bundles"
+
+      - name: Repeat publication and verify no release or asset was replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          before=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '{id, assets: [.assets[] | {id,name,digest}] | sort_by(.name)}')
+          python3 .github/scripts/publish_vcpkg_bundle.py "$RUNNER_TEMP/release-bundles"
+          after=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '{id, assets: [.assets[] | {id,name,digest}] | sort_by(.name)}')
+          test "$before" = "$after"
+          echo "PASS: publication retry preserved release and all asset IDs/digests"
+          printf '%s\n' "$after"
+
+  restore:
+    needs: publish
+    permissions:
+      contents: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux, android]
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      VCPKG_ROOT: ${{ matrix.platform == 'windows' && 'C:\deskforge-vcpkg' || '/opt/artifacts/vcpkg' }}
+    steps:
+      - name: Checkout reviewed workflow dependency source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          path: source
+
+      - name: Maximize build space as in Linux producer
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h / /opt "$RUNNER_TEMP"
+          sudo rm -rf /opt/ghc /usr/local/lib/android /usr/share/dotnet
+          df -h / /opt "$RUNNER_TEMP"
+
+      - name: Linux producer prerequisites
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y nasm libva-dev libvdpau-dev imagemagick \
+            libgtk-3-dev libxcb-randr0-dev libxdo-dev libxfixes-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev libpulse-dev \
+            libpam0g-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libunwind-dev libclang-dev llvm-dev \
+            build-essential cmake ninja-build pkg-config \
+            libssl-dev libayatana-appindicator3-dev wget
+
+      - name: Android producer prerequisites
+        if: matrix.platform == 'android'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+               clang \
+               cmake \
+               curl \
+               gcc-multilib \
+               git \
+               g++ \
+               g++-multilib \
+               libayatana-appindicator3-dev \
+               libasound2-dev \
+               libc6-dev \
+               libclang-dev \
+               libunwind-dev \
+               libgstreamer1.0-dev \
+               libgstreamer-plugins-base1.0-dev \
+               libgtk-3-dev \
+               libpam0g-dev \
+               libpulse-dev \
+               libva-dev \
+               libxcb-randr0-dev \
+               libxcb-shape0-dev \
+               libxcb-xfixes0-dev \
+               libxdo-dev \
+               libxfixes-dev \
+               llvm-dev \
+               nasm \
+               ninja-build \
+               openjdk-17-jdk-headless \
+               pkg-config \
+               tree \
+               wget
+
+
+      - name: Ensure at least 12 GiB of swap
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          swapon --show --bytes
+          target=$((12 * 1024 * 1024 * 1024))
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          page_size=$(getconf PAGESIZE)
+          if (( current < target - page_size )); then
+            # Keep runner-provisioned swap (including zram) intact.
+            additional=$((target - current + page_size))
+            swapfile=$(sudo mktemp /var/tmp/deskforge-swap.XXXXXXXX)
+            sudo chmod 600 "$swapfile"
+            sudo fallocate -l "$additional" "$swapfile"
+            sudo mkswap "$swapfile"
+            sudo swapon "$swapfile"
+          fi
+          swapon --show --bytes
+          current=$(swapon --show=SIZE --bytes --noheadings | awk '{sum += $1} END {printf "%.0f\n", sum}')
+          # Swap metadata uses one page; permit at most a page of overhead.
+          test "$current" -ge "$target" || test "$current" -ge "$((target - page_size))"
+
+      - name: Setup Android NDK
+        if: matrix.platform == 'android'
+        id: ndk
+        uses: nttld/setup-ndk@aacaf74664d0f8e1b070a865acb47ee25007386d
+        with:
+          ndk-version: r28c
+          add-to-path: true
+          local-cache: false
+
+      - name: Install LLVM and Clang
+        if: matrix.platform == 'windows'
+        uses: KyleMayes/install-llvm-action@1a3da29f56261a1e1f937ec88f0856a9b8321d7e
+        with:
+          version: '15.0.6'
+          cached: false
+
+      - name: Setup pinned vcpkg without an additional bootstrap cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Download real published release and verify exact attestation
+        working-directory: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          temp="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
+          python3 .github/scripts/test_cache_release_e2e.py restore "$temp"
+      - name: Install using restored native cache
+        working-directory: source
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          root="$(cygpath -m "$VCPKG_ROOT" 2>/dev/null || echo "$VCPKG_ROOT")"
+          temp="$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
+          test "$(git -C "$root" rev-parse HEAD)" = "$VCPKG_COMMIT_ID"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test ! -e "$root/installed/vcpkg/status"
+          export VCPKG_ROOT="$root"
+          export VCPKG_BINARY_SOURCES="clear;files,$temp/test-verified-vcpkg,read"
+          start=$SECONDS
+          case "$PLATFORM" in
+            windows)
+              export VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static
+              "$root/vcpkg" install --triplet x64-windows-static --x-install-root="$root/installed" 2>&1 | tee "$temp/vcpkg-install.log"
+              ;;
+            linux)
+              "$root/vcpkg" install --triplet x64-linux --x-install-root="$root/installed" 2>&1 | tee "$temp/vcpkg-install.log"
+              ;;
+            android)
+              ./flutter/build_android_deps.sh arm64-v8a 2>&1 | tee "$temp/vcpkg-install.log"
+              ;;
+          esac
+          echo "Warm native dependency install seconds: $((SECONDS-start))"
+          python3 .github/scripts/test_cache_release_e2e.py check "$temp" "$root/installed/vcpkg/status"
