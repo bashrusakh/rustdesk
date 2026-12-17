@@ -6,6 +6,8 @@ on:
     branches: ['rustqs/workflow-v*', 'issue-32/vcpkg-dependency-producer']
     paths:
       - '.github/scripts/consume_vcpkg_bundle.py'
+      - '.github/scripts/publish_vcpkg_bundle.py'
+      - '.github/scripts/test_publish_vcpkg_bundle.py'
       - '.github/scripts/test_consume_vcpkg_bundle.py'
       - '.github/workflows/vcpkg-production-consumer-test.yml'
       - '.github/workflows/rustqs-*.yml'
@@ -24,6 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s .github/scripts -p test_consume_vcpkg_bundle.py -v
+      - run: python3 -m unittest discover -s .github/scripts -p test_publish_vcpkg_bundle.py -v
       - name: Live release binary transport (temporary)
         if: github.event_name == 'push' && github.ref == 'refs/heads/issue-32/automatic-vcpkg-cache'
         env:
