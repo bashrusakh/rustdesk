@@ -16,7 +16,7 @@ PLATFORMS = ("windows", "linux", "android")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 TAG = re.compile(r"refs/tags/workflow-v[A-Za-z0-9][A-Za-z0-9._-]*")
-REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}$)[A-Za-z0-9_.-]+")
 SIGNER_PATH = "/.github/workflows/vcpkg-dependency-bundles.yml"
 DOWNLOAD_TIMEOUT = 120
 
