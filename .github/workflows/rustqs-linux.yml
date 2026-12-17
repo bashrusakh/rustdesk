@@ -511,6 +511,7 @@ jobs:
             libpam0g-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libunwind-dev libclang-dev llvm-dev \
             build-essential cmake ninja-build pkg-config \
+            meson libdrm-dev libegl-dev libgles2-mesa-dev \
             libssl-dev libayatana-appindicator3-dev wget
 
       - name: Install Rust toolchain
@@ -603,9 +604,8 @@ jobs:
           cd $(dirname $(dirname $(which flutter)))
           git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
 
-      # Historical two-stage build shape: first cargo lib with the required features,
-      # then build.py for the Flutter UI and packages. The former upstream workflow
-      # reference is not the active workflow source.
+      # Let the source build.py select cargo features and package the same binary.
+      # In particular, newer Linux sources enable DRM and DRM wake together.
       - name: Build rustdesk (Flutter Linux)
         run: |
           set -euo pipefail
@@ -615,8 +615,7 @@ jobs:
           if [ -n "${RQS_CUSTOM_TXT_FILE:-}" ]; then
             test -f "$RQS_CUSTOM_TXT_FILE" || { echo "FAIL: private custom_.txt source is missing before Debian packaging"; exit 1; }
           fi
-          cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release
-          python3 ./build.py --flutter --skip-cargo
+          python3 ./build.py --flutter --hwcodec --unix-file-copy-paste
 
       - name: Install rpm
         run: |
