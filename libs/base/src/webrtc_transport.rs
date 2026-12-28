@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 pub use webrtc::{
     data_channel::{DataChannel, DataChannelEvent},
     peer_connection::RTCSessionDescription,
@@ -40,7 +40,8 @@ impl PeerConnectionEventHandler for EventHandler {
 pub struct PeerTransport {
     connection: Arc<dyn PeerConnection>,
     gather_complete: Option<oneshot::Receiver<()>>,
-    data_channels: mpsc::UnboundedReceiver<Arc<dyn DataChannel>>,
+    data_channels: Mutex<mpsc::UnboundedReceiver<Arc<dyn DataChannel>>>,
+    close_signal: watch::Sender<bool>,
 }
 
 impl PeerTransport {
@@ -54,6 +55,7 @@ impl PeerTransport {
             .ok_or_else(|| Error::Other("WebRTC Tokio runtime is unavailable".to_owned()))?;
         let (gather_complete_tx, gather_complete) = oneshot::channel();
         let (data_channel_tx, data_channels) = mpsc::unbounded_channel();
+        let (close_signal, _) = watch::channel(false);
         let handler = Arc::new(EventHandler {
             gather_complete: Mutex::new(Some(gather_complete_tx)),
             data_channels: data_channel_tx,
@@ -68,7 +70,8 @@ impl PeerTransport {
         Ok(Self {
             connection: Arc::new(connection),
             gather_complete: Some(gather_complete),
-            data_channels,
+            data_channels: Mutex::new(data_channels),
+            close_signal,
         })
     }
 
@@ -101,14 +104,29 @@ impl PeerTransport {
     }
 
     /// Wait for a DataChannel opened by the remote peer.
-    pub async fn next_data_channel(&mut self) -> Result<Arc<dyn DataChannel>> {
-        self.data_channels.recv().await.ok_or_else(|| {
-            Error::Other("peer connection closed before a DataChannel arrived".to_owned())
-        })
+    pub async fn next_data_channel(&self) -> Result<Arc<dyn DataChannel>> {
+        let mut close_signal = self.close_signal.subscribe();
+        if *close_signal.borrow() {
+            return Err(Error::Other(
+                "peer connection closed before a DataChannel arrived".to_owned(),
+            ));
+        }
+
+        let mut data_channels = self.data_channels.lock().await;
+        tokio::select! {
+            biased;
+            _ = close_signal.changed() => Err(Error::Other(
+                "peer connection closed before a DataChannel arrived".to_owned(),
+            )),
+            channel = data_channels.recv() => channel.ok_or_else(|| {
+                Error::Other("peer connection closed before a DataChannel arrived".to_owned())
+            }),
+        }
     }
 
     /// Close this peer connection.
     pub async fn close(&self) -> Result<()> {
+        self.close_signal.send_replace(true);
         self.connection.close().await
     }
 
@@ -211,5 +229,24 @@ mod tests {
         })
         .await
         .map_err(|_| Error::Other("two-peer DataChannel test timed out".to_owned()))?
+    }
+
+    #[tokio::test]
+    async fn closing_peer_ends_pending_data_channel_wait() -> Result<()> {
+        let transport = PeerTransport::new_with_udp_addr("127.0.0.1:0").await?;
+
+        timeout(Duration::from_secs(5), async {
+            let (channel, close) = tokio::join!(transport.next_data_channel(), transport.close());
+            assert!(close.is_ok());
+            assert!(channel.is_err());
+        })
+        .await
+        .map_err(|_| Error::Other("closing peer did not end DataChannel wait".to_owned()))?;
+
+        let channel = timeout(Duration::from_secs(5), transport.next_data_channel())
+            .await
+            .map_err(|_| Error::Other("closed peer still waits for a DataChannel".to_owned()))?;
+        assert!(channel.is_err());
+        Ok(())
     }
 }
