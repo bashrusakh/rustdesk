@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 env:
-  RUST_VERSION: "1.75"
+  RUST_VERSION: "1.96"
   FLUTTER_VERSION: "3.24.5"
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
