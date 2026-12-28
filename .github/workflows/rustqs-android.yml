@@ -53,7 +53,7 @@ on:
         default: '1.4.8'
 
 env:
-  RUST_VERSION: "1.75"
+  RUST_VERSION: "1.96"
   FLUTTER_VERSION: "3.24.5"
   CARGO_NDK_VERSION: "3.1.2"
   NDK_VERSION: "r28c"
